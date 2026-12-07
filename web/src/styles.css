@@ -5633,6 +5633,11 @@ body.compact-ui .drawer-section {
   color: #475467;
 }
 
+.focus-note-due.tone-done {
+  color: #067647;
+  font-weight: 600;
+}
+
 .focus-note-due.tone-danger {
   color: #d92d20;
   font-weight: 600;

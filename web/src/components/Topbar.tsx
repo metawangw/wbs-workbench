@@ -355,10 +355,6 @@ export default function Topbar({
           {isOverview ? (
             <div className="topbar-title-row">
               <h1>项目总览</h1>
-              <span className="topbar-sep" />
-              <div className="topbar-stats">
-                <span className="topbar-stat">本地 Markdown · 项目组合视图</span>
-              </div>
             </div>
           ) : (
             <div className="topbar-title-row">

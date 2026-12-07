@@ -10,6 +10,7 @@ import {
 import {
   DEFAULT_FOCUS_CARD_WIDTH,
   dueBadge,
+  dueDiff,
   isLockedProjectStatus,
   type FocusTask,
   type ProjectSummary,
@@ -155,6 +156,12 @@ function FocusNote({
 }) {
   const openFocusTask = useStore((state) => state.openFocusTask);
   const due = dueBadge(task.due);
+  // 已完成的任务不再展示「超时 N 天」：沿用截止日算出的天数，改用绿色「已完成 N 天」。
+  const overdueDays = due?.tone === 'danger' && task.due ? -dueDiff(task.due) : Number.NaN;
+  const doneDaysLabel =
+    task.done && Number.isFinite(overdueDays) && overdueDays > 0
+      ? `已完成 ${overdueDays} 天`
+      : null;
   const ink = inkFor(paper);
 
   const open = () => openFocusTask(project.id, task.id);
@@ -197,7 +204,9 @@ function FocusNote({
           </span>
         ) : null}
         {task.owner ? <span>@{task.owner}</span> : null}
-        {due ? (
+        {doneDaysLabel ? (
+          <span className="focus-note-due tone-done">{doneDaysLabel}</span>
+        ) : due ? (
           <span className={`focus-note-due tone-${due.tone}`}>{due.label}</span>
         ) : null}
         {!task.owner && !due && !task.priority ? <span>—</span> : null}
