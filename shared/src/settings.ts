@@ -15,7 +15,7 @@ export type ListProgressDetail = 'label' | 'date' | 'full';
 export type ListProgressAlign = 'right' | 'left';
 
 /** 今日关注贴纸（每列）宽度范围与默认值，单位 px。 */
-export const FOCUS_CARD_WIDTH_MIN = 200;
+export const FOCUS_CARD_WIDTH_MIN = 180;
 export const FOCUS_CARD_WIDTH_MAX = 300;
 export const DEFAULT_FOCUS_CARD_WIDTH = 272;
 
@@ -47,6 +47,8 @@ export interface AppearanceSettings {
   listProgressAlign: ListProgressAlign;
   /** 今日关注看板中贴纸（项目列）的宽度。 */
   focusCardWidth: number;
+  /** 项目总览顶部是否显示 KPI 指标卡（项目/总任务/未完成/已超时）。 */
+  showOverviewKpis: boolean;
 }
 
 export interface BrandSettings {
@@ -178,6 +180,7 @@ export const DEFAULT_APPEARANCE: AppearanceSettings = {
   listProgressDetail: 'full',
   listProgressAlign: 'right',
   focusCardWidth: DEFAULT_FOCUS_CARD_WIDTH,
+  showOverviewKpis: true,
 };
 
 export const DEFAULT_BRAND: BrandSettings = {
@@ -249,6 +252,8 @@ export function normalizeAppearance(value: unknown): AppearanceSettings {
     listProgressDetail,
     listProgressAlign,
     focusCardWidth,
+    // 旧配置没有这个键：默认显示 KPI 指标卡。
+    showOverviewKpis: raw.showOverviewKpis !== false,
   };
 }
 

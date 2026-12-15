@@ -640,6 +640,15 @@ export default function SettingsModal() {
                     onChange={(showCheckbox) => setAppearance({ showCheckbox })}
                   />
                 </SettingRow>
+                <SettingRow
+                  title="显示总览指标卡"
+                  desc="关闭后项目总览顶部不再显示项目、任务、未完成、超时四个统计"
+                >
+                  <Switch
+                    checked={appearance.showOverviewKpis !== false}
+                    onChange={(showOverviewKpis) => setAppearance({ showOverviewKpis })}
+                  />
+                </SettingRow>
               </SectionCard>
 
               <SectionCard title="今日关注">
