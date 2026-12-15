@@ -465,7 +465,13 @@ body.is-resizing-sidebar {
   background: var(--surface-soft);
 }
 
-.project-item:focus-visible {
+/* 侧栏内所有原生按钮统一用主题色焦点框，避免键盘交互时落入浏览器默认黑框。 */
+.overview-link:focus-visible,
+.side-row-btn:focus-visible,
+.folder-toggle:focus-visible,
+.folder-action-btn:focus-visible,
+.project-item:focus-visible,
+.side-foot-btn:focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: -2px;
 }
