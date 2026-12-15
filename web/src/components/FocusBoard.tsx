@@ -1,11 +1,20 @@
 import { App as AntApp, Button, Popover, Tooltip } from 'antd';
-import type { CSSProperties } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
 import {
   BgColorsOutlined,
   CheckOutlined,
   CloseOutlined,
+  LeftOutlined,
   PushpinFilled,
   PushpinOutlined,
+  RightOutlined,
 } from '@ant-design/icons';
 import {
   DEFAULT_FOCUS_CARD_WIDTH,
@@ -17,6 +26,15 @@ import {
 } from '@wbs/shared';
 import { useStore } from '../store';
 import { InlineMarkdown } from './atoms';
+
+/** 鼠标进入看板左右多少像素内才显现对应滚动按钮。 */
+const SCROLL_EDGE_ZONE = 72;
+
+/** 每帧滚动像素数：约 96px/s，慢到能看清贴纸内容。 */
+const SCROLL_STEP = 1.6;
+
+/** 点击箭头后切换到快速档的倍数（约 336px/s）。 */
+const SCROLL_FAST_MULTIPLIER = 3.5;
 
 /** Soft paper colours used when a sticker has no explicit background. */
 const PAPER_COLORS = [
@@ -215,6 +233,8 @@ function FocusNote({
   );
 }
 
+type ScrollEdge = 'left' | 'right' | null;
+
 export default function FocusBoard({
   projects,
   onShowProjects,
@@ -224,6 +244,121 @@ export default function FocusBoard({
 }) {
   const focusCardWidth = useStore((state) => state.appearance.focusCardWidth);
   const columns = projects.filter((project) => (project.focusTasks?.length ?? 0) > 0);
+
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const boardRef = useRef<HTMLDivElement>(null);
+  const rafRef = useRef<number | null>(null);
+  const speedRef = useRef(SCROLL_STEP);
+  const [overflow, setOverflow] = useState(false);
+  const [edge, setEdge] = useState<ScrollEdge>(null);
+  const [fast, setFast] = useState(false);
+
+  // 速度放在 ref 里，正在运行的 rAF 循环下一帧即可生效。
+  useEffect(() => {
+    speedRef.current = fast ? SCROLL_STEP * SCROLL_FAST_MULTIPLIER : SCROLL_STEP;
+  }, [fast]);
+
+  const stopScroll = useCallback(() => {
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+  }, []);
+
+  const startScroll = useCallback(
+    (direction: -1 | 1) => {
+      if (rafRef.current !== null) return;
+      const tick = () => {
+        const board = boardRef.current;
+        if (!board) {
+          stopScroll();
+          return;
+        }
+        const max = board.scrollWidth - board.clientWidth;
+        const next = Math.max(0, Math.min(max, board.scrollLeft + direction * speedRef.current));
+        board.scrollLeft = next;
+        if ((direction < 0 && next <= 0) || (direction > 0 && next >= max)) {
+          stopScroll();
+          return;
+        }
+        rafRef.current = requestAnimationFrame(tick);
+      };
+      rafRef.current = requestAnimationFrame(tick);
+    },
+    [stopScroll],
+  );
+
+  useEffect(
+    () => () => {
+      stopScroll();
+      document.body.classList.remove('wbs-focus-left-edge');
+    },
+    [stopScroll],
+  );
+
+  // 只有内容真的溢出时才渲染按钮；容器或列宽变化时重算。
+  useEffect(() => {
+    const board = boardRef.current;
+    const wrap = wrapRef.current;
+    if (!board || !wrap) return;
+    const measure = () => {
+      const next = board.scrollWidth > board.clientWidth + 1;
+      setOverflow(next);
+      if (!next) setEdge(null);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(board);
+    observer.observe(wrap);
+    board.addEventListener('scroll', measure, { passive: true });
+    window.addEventListener('resize', measure);
+    return () => {
+      observer.disconnect();
+      board.removeEventListener('scroll', measure);
+      window.removeEventListener('resize', measure);
+    };
+  }, [columns.length, focusCardWidth]);
+
+  const handlePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const wrap = wrapRef.current;
+    if (!wrap) return;
+    const rect = wrap.getBoundingClientRect();
+    const x = event.clientX - rect.left;
+    const board = boardRef.current;
+    if (!board || !overflow) {
+      setEdge(null);
+      document.body.classList.remove('wbs-focus-left-edge');
+      return;
+    }
+    const max = board.scrollWidth - board.clientWidth;
+    const canLeft = board.scrollLeft > 1;
+    const canRight = board.scrollLeft < max - 1;
+    const inLeftZone = canLeft && x <= SCROLL_EDGE_ZONE;
+    // 只有左滚动按钮真的会出现时，才通知 App 暂缓侧栏 peek。
+    if (inLeftZone) document.body.classList.add('wbs-focus-left-edge');
+    else document.body.classList.remove('wbs-focus-left-edge');
+
+    let next: ScrollEdge = null;
+    if (inLeftZone) next = 'left';
+    else if (canRight && x >= rect.width - SCROLL_EDGE_ZONE) next = 'right';
+    setEdge(next);
+  };
+
+  const handlePointerLeave = () => {
+    setEdge(null);
+    document.body.classList.remove('wbs-focus-left-edge');
+    stopScroll();
+  };
+
+  // 键盘兜底：Enter/Space 步进一列；鼠标点击已由 pointerenter 接管，不重复步进。
+  const stepColumn = (direction: -1 | 1) => {
+    const board = boardRef.current;
+    if (!board) return;
+    const width = Number.parseFloat(
+      getComputedStyle(board).getPropertyValue('--focus-card-width'),
+    ) || 272;
+    board.scrollBy({ left: direction * width, behavior: 'smooth' });
+  };
 
   if (columns.length === 0) {
     return (
@@ -243,39 +378,86 @@ export default function FocusBoard({
 
   return (
     <div
-      className="focus-board"
-      style={
-        {
-          '--focus-card-width': `${focusCardWidth ?? DEFAULT_FOCUS_CARD_WIDTH}px`,
-        } as CSSProperties
-      }
+      className="focus-board-wrap"
+      ref={wrapRef}
+      onPointerMove={handlePointerMove}
+      onPointerLeave={handlePointerLeave}
     >
-      {columns.map((project) => {
-        const tasks = project.focusTasks ?? [];
-        return (
-          <section className="focus-col" key={project.id}>
-            <header className="focus-col-head">
-              <PushpinFilled className="focus-col-pin" />
-              <span className="focus-col-name" title={project.name}>
-                {project.name}
-              </span>
-            </header>
-            <div className="focus-col-body">
-              {tasks.map((task) => {
-                const paper = task.color || PAPER_COLORS[paperIndex(task.id)];
-                return (
-                  <FocusNote
-                    key={task.id}
-                    project={project}
-                    task={task}
-                    paper={paper}
-                  />
-                );
-              })}
-            </div>
-          </section>
-        );
-      })}
+      <div
+        className="focus-board"
+        ref={boardRef}
+        style={
+          {
+            '--focus-card-width': `${focusCardWidth ?? DEFAULT_FOCUS_CARD_WIDTH}px`,
+          } as CSSProperties
+        }
+      >
+        {columns.map((project) => {
+          const tasks = project.focusTasks ?? [];
+          return (
+            <section className="focus-col" key={project.id}>
+              <header className="focus-col-head">
+                <PushpinFilled className="focus-col-pin" />
+                <span className="focus-col-name" title={project.name}>
+                  {project.name}
+                </span>
+              </header>
+              <div className="focus-col-body">
+                {tasks.map((task) => {
+                  const paper = task.color || PAPER_COLORS[paperIndex(task.id)];
+                  return (
+                    <FocusNote
+                      key={task.id}
+                      project={project}
+                      task={task}
+                      paper={paper}
+                    />
+                  );
+                })}
+              </div>
+            </section>
+          );
+        })}
+      </div>
+
+      {overflow ? (
+        <>
+          <button
+            type="button"
+            className={`focus-scroll focus-scroll-left${
+              edge === 'left' ? ' is-visible' : ''
+            }${fast ? ' is-fast' : ''}`}
+            aria-label={fast ? '向左滚动今日关注（快速，点击恢复常速）' : '向左滚动今日关注（点击加速）'}
+            title={fast ? '快速滚动中，点击恢复常速' : '点击切换到快速滚动'}
+            onPointerEnter={() => startScroll(-1)}
+            onPointerLeave={stopScroll}
+            onPointerCancel={stopScroll}
+            onClick={(event) => {
+              if (event.detail === 0) stepColumn(-1);
+              else setFast((previous) => !previous);
+            }}
+          >
+            <LeftOutlined />
+          </button>
+          <button
+            type="button"
+            className={`focus-scroll focus-scroll-right${
+              edge === 'right' ? ' is-visible' : ''
+            }${fast ? ' is-fast' : ''}`}
+            aria-label={fast ? '向右滚动今日关注（快速，点击恢复常速）' : '向右滚动今日关注（点击加速）'}
+            title={fast ? '快速滚动中，点击恢复常速' : '点击切换到快速滚动'}
+            onPointerEnter={() => startScroll(1)}
+            onPointerLeave={stopScroll}
+            onPointerCancel={stopScroll}
+            onClick={(event) => {
+              if (event.detail === 0) stepColumn(1);
+              else setFast((previous) => !previous);
+            }}
+          >
+            <RightOutlined />
+          </button>
+        </>
+      ) : null}
     </div>
   );
 }

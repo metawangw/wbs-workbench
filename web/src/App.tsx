@@ -103,6 +103,11 @@ export default function App() {
     const PANEL_WIDTH = sidebarWidth;
     const EDGE = 12;
     const onMove = (event: MouseEvent) => {
+      // 今日关注左边缘的滚动按钮与侧栏热区重叠：此时暂不 peek，避免误触。
+      if (document.body.classList.contains('wbs-focus-left-edge')) {
+        setSidebarPeek(false);
+        return;
+      }
       const x = event.clientX;
       setSidebarPeek((previous) =>
         previous ? x < PANEL_WIDTH + 6 : x <= EDGE,

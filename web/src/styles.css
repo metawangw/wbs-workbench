@@ -5429,6 +5429,72 @@ body.compact-ui .drawer-section {
 
 /* ---- 贴纸看板 ---- */
 
+/* 左右滚动按钮挂在外层非滚动容器上，跟随看板中部但不受横向滚动影响。 */
+.focus-board-wrap {
+  position: relative;
+}
+
+.focus-scroll {
+  position: absolute;
+  top: 50%;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 48px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: calc(13px + var(--fs-bump));
+  cursor: pointer;
+  box-shadow: 0 4px 14px rgba(16, 24, 40, 0.16);
+  transform: translateY(-50%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.18s ease, color 0.15s ease;
+}
+
+.focus-scroll.is-visible,
+.focus-scroll:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.focus-scroll:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.focus-scroll:hover {
+  color: var(--primary);
+}
+
+/* 点击切换后的快速档：用主色底明确标示当前状态。 */
+.focus-scroll.is-fast {
+  border-color: var(--primary);
+  background: var(--primary-weak);
+  color: var(--primary);
+}
+
+/* 大于自动隐藏侧栏的 14px 热区，避免鼠标落到按钮上时误唤出侧栏。 */
+.focus-scroll-left {
+  left: 24px;
+}
+
+.focus-scroll-right {
+  right: 10px;
+}
+
+/* 触屏没有 hover，保留原生滑动即可。 */
+@media (hover: none) {
+  .focus-scroll {
+    display: none;
+  }
+}
+
 .focus-board {
   display: flex;
   align-items: flex-start;
