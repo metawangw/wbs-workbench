@@ -49,6 +49,8 @@ export default function App() {
   const sidebarAutoHide = useStore((state) => state.sidebarAutoHide);
   const sidebarWidth = useStore((state) => state.sidebarWidth);
   const setSidebarWidth = useStore((state) => state.setSidebarWidth);
+  const sidebarPosition = useStore((state) => state.appearance.sidebarPosition ?? 'left');
+  const sidebarOnRight = sidebarPosition === 'right';
   const brand = useStore((state) => state.brand);
   const [navOpen, setNavOpen] = useState(false);
   // Auto-hide mode: the sidebar leaves the layout and only slides in while the
@@ -67,7 +69,9 @@ export default function App() {
     const onMove = (moveEvent: PointerEvent) => {
       const start = resizeRef.current;
       if (!start) return;
-      setSidebarWidth(start.startWidth + (moveEvent.clientX - start.startX));
+      const delta = moveEvent.clientX - start.startX;
+      // 右侧停靠时手柄在侧栏左边：向左拖才是变宽。
+      setSidebarWidth(start.startWidth + (sidebarOnRight ? -delta : delta));
     };
     const onUp = () => {
       resizeRef.current = null;
@@ -103,19 +107,23 @@ export default function App() {
     const PANEL_WIDTH = sidebarWidth;
     const EDGE = 12;
     const onMove = (event: MouseEvent) => {
-      // 今日关注左边缘的滚动按钮与侧栏热区重叠：此时暂不 peek，避免误触。
-      if (document.body.classList.contains('wbs-focus-left-edge')) {
+      // 今日关注滚动按钮与侧栏热区重叠：此时暂不 peek，避免误触。
+      const guard = sidebarOnRight ? 'wbs-focus-right-edge' : 'wbs-focus-left-edge';
+      if (document.body.classList.contains(guard)) {
         setSidebarPeek(false);
         return;
       }
       const x = event.clientX;
+      const fromEdge = sidebarOnRight
+        ? window.innerWidth - x
+        : x;
       setSidebarPeek((previous) =>
-        previous ? x < PANEL_WIDTH + 6 : x <= EDGE,
+        previous ? fromEdge < PANEL_WIDTH + 6 : fromEdge <= EDGE,
       );
     };
     window.addEventListener('mousemove', onMove);
     return () => window.removeEventListener('mousemove', onMove);
-  }, [sidebarAutoHide, sidebarWidth]);
+  }, [sidebarAutoHide, sidebarWidth, sidebarOnRight]);
 
   useEffect(() => {
     void init();
@@ -248,13 +256,15 @@ export default function App() {
 
   return (
     <div
-      className={`app-shell${sidebarCollapsed ? ' sidebar-collapsed' : ''}`}
+      className={`app-shell${sidebarCollapsed ? ' sidebar-collapsed' : ''}${
+        sidebarOnRight ? ' sidebar-right' : ''
+      }`}
       style={{ '--sidebar-w': `${sidebarWidth}px` } as CSSProperties}
     >
       {sidebarAutoHide ? (
         <>
           <div
-            className="sidebar-hover-zone"
+            className={`sidebar-hover-zone${sidebarOnRight ? ' hover-zone-right' : ''}`}
             aria-hidden="true"
             onMouseEnter={() => setSidebarPeek(true)}
           />
@@ -331,7 +341,7 @@ export default function App() {
       </main>
 
       <Drawer
-        placement="left"
+        placement={sidebarOnRight ? 'right' : 'left'}
         open={navOpen}
         onClose={() => setNavOpen(false)}
         width={292}

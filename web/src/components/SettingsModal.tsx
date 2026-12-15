@@ -5,6 +5,7 @@ import {
   Input,
   Modal,
   Popover,
+  Segmented,
   Select,
   Slider,
   Switch,
@@ -52,6 +53,7 @@ import {
   type ListProgressDetail,
   type PageStyle,
   type ProjectStatusDef,
+  type SidebarPosition,
 } from '../lib/settings';
 
 type Section = 'general' | 'appearance' | 'statuses' | 'brand';
@@ -71,7 +73,7 @@ const SECTIONS: Array<{
   {
     key: 'appearance',
     label: '外观',
-    keywords: '主题 颜色 字号 紧凑 优先级 标记 暗色 最新进展 靠左 靠右 今日关注 贴纸 宽度',
+    keywords: '主题 颜色 字号 紧凑 优先级 标记 暗色 最新进展 靠左 靠右 今日关注 贴纸 宽度 侧边栏 左侧 右侧 停靠 位置',
     icon: <BgColorsOutlined />,
   },
   {
@@ -647,6 +649,19 @@ export default function SettingsModal() {
                   <Switch
                     checked={appearance.showOverviewKpis !== false}
                     onChange={(showOverviewKpis) => setAppearance({ showOverviewKpis })}
+                  />
+                </SettingRow>
+              </SectionCard>
+
+              <SectionCard title="侧边栏">
+                <SettingRow title="停靠位置" desc="切换侧栏显示在窗口左侧或右侧">
+                  <Segmented<SidebarPosition>
+                    value={appearance.sidebarPosition ?? 'left'}
+                    onChange={(sidebarPosition) => setAppearance({ sidebarPosition })}
+                    options={[
+                      { value: 'left', label: '左侧' },
+                      { value: 'right', label: '右侧' },
+                    ]}
                   />
                 </SettingRow>
               </SectionCard>

@@ -243,6 +243,11 @@ export default function FocusBoard({
   onShowProjects: () => void;
 }) {
   const focusCardWidth = useStore((state) => state.appearance.focusCardWidth);
+  const sidebarOnRight = useStore(
+    (state) => (state.appearance.sidebarPosition ?? 'left') === 'right',
+  );
+  // 侧栏停靠侧的滚动按钮与自动隐藏热区重叠，需通知 App 暂缓 peek。
+  const guardClass = sidebarOnRight ? 'wbs-focus-right-edge' : 'wbs-focus-left-edge';
   const columns = projects.filter((project) => (project.focusTasks?.length ?? 0) > 0);
 
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -291,10 +296,17 @@ export default function FocusBoard({
   useEffect(
     () => () => {
       stopScroll();
-      document.body.classList.remove('wbs-focus-left-edge');
+      document.body.classList.remove('wbs-focus-left-edge', 'wbs-focus-right-edge');
     },
     [stopScroll],
   );
+
+  // 切换停靠侧时清掉上一次留下的标记，避免另一侧热区被永久抑制。
+  useEffect(() => {
+    document.body.classList.remove(
+      sidebarOnRight ? 'wbs-focus-left-edge' : 'wbs-focus-right-edge',
+    );
+  }, [sidebarOnRight]);
 
   // 只有内容真的溢出时才渲染按钮；容器或列宽变化时重算。
   useEffect(() => {
@@ -327,26 +339,28 @@ export default function FocusBoard({
     const board = boardRef.current;
     if (!board || !overflow) {
       setEdge(null);
-      document.body.classList.remove('wbs-focus-left-edge');
+      document.body.classList.remove('wbs-focus-left-edge', 'wbs-focus-right-edge');
       return;
     }
     const max = board.scrollWidth - board.clientWidth;
     const canLeft = board.scrollLeft > 1;
     const canRight = board.scrollLeft < max - 1;
     const inLeftZone = canLeft && x <= SCROLL_EDGE_ZONE;
-    // 只有左滚动按钮真的会出现时，才通知 App 暂缓侧栏 peek。
-    if (inLeftZone) document.body.classList.add('wbs-focus-left-edge');
-    else document.body.classList.remove('wbs-focus-left-edge');
+    const inRightZone = canRight && x >= rect.width - SCROLL_EDGE_ZONE;
+    // 只有停靠侧那一端的滚动按钮真的会出现时，才通知 App 暂缓侧栏 peek。
+    const guardActive = sidebarOnRight ? inRightZone : inLeftZone;
+    if (guardActive) document.body.classList.add(guardClass);
+    else document.body.classList.remove(guardClass);
 
     let next: ScrollEdge = null;
     if (inLeftZone) next = 'left';
-    else if (canRight && x >= rect.width - SCROLL_EDGE_ZONE) next = 'right';
+    else if (inRightZone) next = 'right';
     setEdge(next);
   };
 
   const handlePointerLeave = () => {
     setEdge(null);
-    document.body.classList.remove('wbs-focus-left-edge');
+    document.body.classList.remove('wbs-focus-left-edge', 'wbs-focus-right-edge');
     stopScroll();
   };
 

@@ -47,6 +47,7 @@ import {
   type PageStyle,
   type ProjectStatusDef,
   type ProjectStatusIconKey,
+  type SidebarPosition,
 } from '@wbs/shared';
 
 export {
@@ -89,6 +90,7 @@ export {
   type PageStyle,
   type ProjectStatusDef,
   type ProjectStatusIconKey,
+  type SidebarPosition,
 };
 
 export interface PresetColor {

@@ -104,6 +104,9 @@ export default function Topbar({
   const openProjectDetail = useStore((state) => state.openProjectDetail);
   const sidebarCollapsed = useStore((state) => state.sidebarCollapsed);
   const sidebarAutoHide = useStore((state) => state.sidebarAutoHide);
+  const sidebarOnRight = useStore(
+    (state) => (state.appearance.sidebarPosition ?? 'left') === 'right',
+  );
   const setSidebarMode = useStore((state) => state.setSidebarMode);
   const showOverview = useStore((state) => state.showOverview);
   const { message } = AntApp.useApp();
@@ -157,7 +160,7 @@ export default function Topbar({
     const autohide = {
       key: 'autohide',
       icon: <ColumnWidthOutlined />,
-      label: '自动隐藏（鼠标移到左侧滑出）',
+      label: `自动隐藏（鼠标移到${sidebarOnRight ? '右' : '左'}侧滑出）`,
     };
 
     const items: NonNullable<MenuProps['items']> = [pin, collapse].filter(

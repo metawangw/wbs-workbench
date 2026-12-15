@@ -13,6 +13,8 @@ export type PageStyle = 'light' | 'dark';
 export type ListProgressDetail = 'label' | 'date' | 'full';
 /** 列表模式下「最新进展」的位置：靠单元格右侧 / 紧跟任务描述。 */
 export type ListProgressAlign = 'right' | 'left';
+/** 侧边栏停靠位置。 */
+export type SidebarPosition = 'left' | 'right';
 
 /** 今日关注贴纸（每列）宽度范围与默认值，单位 px。 */
 export const FOCUS_CARD_WIDTH_MIN = 180;
@@ -49,6 +51,8 @@ export interface AppearanceSettings {
   focusCardWidth: number;
   /** 项目总览顶部是否显示 KPI 指标卡（项目/总任务/未完成/已超时）。 */
   showOverviewKpis: boolean;
+  /** 侧边栏停靠在窗口的哪一侧。 */
+  sidebarPosition: SidebarPosition;
 }
 
 export interface BrandSettings {
@@ -181,6 +185,7 @@ export const DEFAULT_APPEARANCE: AppearanceSettings = {
   listProgressAlign: 'right',
   focusCardWidth: DEFAULT_FOCUS_CARD_WIDTH,
   showOverviewKpis: true,
+  sidebarPosition: 'left',
 };
 
 export const DEFAULT_BRAND: BrandSettings = {
@@ -254,6 +259,8 @@ export function normalizeAppearance(value: unknown): AppearanceSettings {
     focusCardWidth,
     // 旧配置没有这个键：默认显示 KPI 指标卡。
     showOverviewKpis: raw.showOverviewKpis !== false,
+    // 旧配置没有这个键：默认停靠左侧。
+    sidebarPosition: raw.sidebarPosition === 'right' ? 'right' : 'left',
   };
 }
 

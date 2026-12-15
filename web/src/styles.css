@@ -5344,6 +5344,37 @@ body.compact-ui .drawer-section {
   }
 }
 
+/* ---- 侧边栏停靠右侧：布局、边框、手柄与热区整体镜像 ---- */
+
+.app-shell.sidebar-right {
+  flex-direction: row-reverse;
+}
+
+.app-shell.sidebar-right .sidebar {
+  border-right: 0;
+  border-left: 1px solid var(--border);
+}
+
+.app-shell.sidebar-right .sidebar-resizer {
+  right: auto;
+  left: -4px;
+}
+
+.app-shell.sidebar-right .sidebar-hover-zone.hover-zone-right {
+  left: auto;
+  right: 0;
+}
+
+.app-shell.sidebar-right .sidebar-overlay {
+  left: auto;
+  right: 0;
+  transform: translateX(100%);
+}
+
+.app-shell.sidebar-right .sidebar-overlay.is-peek {
+  transform: none;
+}
+
 /* ================================================================== */
 /* 今日关注：任务标记 + 贴纸看板                                       */
 /* ================================================================== */
