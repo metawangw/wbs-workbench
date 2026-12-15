@@ -156,11 +156,11 @@ function FocusNote({
 }) {
   const openFocusTask = useStore((state) => state.openFocusTask);
   const due = dueBadge(task.due);
-  // 已完成的任务不再展示「超时 N 天」：沿用截止日算出的天数，改用绿色「已完成 N 天」。
+  // 已完成任务沿用截止日算出的天数，显示为绿色「完成 N 天」。
   const overdueDays = due?.tone === 'danger' && task.due ? -dueDiff(task.due) : Number.NaN;
   const doneDaysLabel =
     task.done && Number.isFinite(overdueDays) && overdueDays > 0
-      ? `已完成 ${overdueDays} 天`
+      ? `完成 ${overdueDays} 天`
       : null;
   const ink = inkFor(paper);
 

@@ -178,15 +178,28 @@ export default function App() {
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
+      const inTextField = !!target?.closest(
+        'input, textarea, [contenteditable="true"], .ant-select, .ant-picker',
+      );
+      const state = useStore.getState();
+
+      // r / R 返回项目总览。排除组合键以免拦下 Ctrl+R 刷新；
+      // Segmented 切换视图后焦点落在其内部隐藏 radio 上，这个不算文本框，需放行。
       if (
-        target?.closest(
-          'input, textarea, [contenteditable="true"], .ant-select, .ant-picker',
-        )
+        event.key.toLowerCase() === 'r' &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey &&
+        (!inTextField || !!target?.closest('.ant-segmented-item-input'))
       ) {
+        event.preventDefault();
+        state.showOverview();
         return;
       }
 
-      const state = useStore.getState();
+      if (inTextField) {
+        return;
+      }
 
       if (event.key === '/') {
         event.preventDefault();

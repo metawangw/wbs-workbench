@@ -105,6 +105,7 @@ export default function Topbar({
   const sidebarCollapsed = useStore((state) => state.sidebarCollapsed);
   const sidebarAutoHide = useStore((state) => state.sidebarAutoHide);
   const setSidebarMode = useStore((state) => state.setSidebarMode);
+  const showOverview = useStore((state) => state.showOverview);
   const { message } = AntApp.useApp();
 
   // 页面按钮按项目里的 pageOrder 排列，与项目详情保持一致。
@@ -173,6 +174,17 @@ export default function Topbar({
 
   const moreItems: MenuProps['items'] = [
     {
+      key: 'show-overview',
+      icon: <AppstoreOutlined />,
+      label: (
+        <span className="menu-item-row">
+          <span>返回项目总览</span>
+          <kbd className="menu-kbd">r</kbd>
+        </span>
+      ),
+    },
+    { type: 'divider' },
+    {
       key: 'new-task',
       disabled: locked,
       icon: <PlusOutlined />,
@@ -214,6 +226,10 @@ export default function Topbar({
   ];
 
   const handleMoreClick: MenuProps['onClick'] = ({ key }) => {
+    if (key === 'show-overview') {
+      showOverview();
+      return;
+    }
     if (!project) return;
     if (locked && ['new-task', 'new-section', 'open-file'].includes(key)) {
       message.info('项目已归档或终止，仅可修改项目信息');
