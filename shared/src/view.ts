@@ -14,6 +14,13 @@ export function isFocused(fields: TaskFields): boolean {
   return !['0', 'false', 'no', '否', 'off'].includes(value);
 }
 
+/** True when a 今日关注 sticky note carries the 着重 marker. */
+export function isHighlighted(fields: TaskFields): boolean {
+  const value = fields.highlight?.trim().toLowerCase();
+  if (!value) return false;
+  return !['0', 'false', 'no', '否', 'off'].includes(value);
+}
+
 /** True when the task is a title/heading row (background highlight in list). */
 export function isTitleTask(fields: TaskFields): boolean {
   const value = fields.isTitle?.trim().toLowerCase();

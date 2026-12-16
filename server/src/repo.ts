@@ -44,6 +44,7 @@ const FIELD_KEYS = [
   'isVersion',
   'focus',
   'focusColor',
+  'highlight',
   'cycle',
   'confirm',
   'progress',

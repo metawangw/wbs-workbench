@@ -18,6 +18,7 @@ import {
 } from '@ant-design/icons';
 import {
   DEFAULT_FOCUS_CARD_WIDTH,
+  DEFAULT_HIGHLIGHT_SHAPE,
   dueBadge,
   dueDiff,
   isLockedProjectStatus,
@@ -25,6 +26,7 @@ import {
   type ProjectSummary,
 } from '@wbs/shared';
 import { useStore } from '../store';
+import HighlightMark from './HighlightMark';
 import { InlineMarkdown } from './atoms';
 
 /** 鼠标进入看板左右多少像素内才显现对应滚动按钮。 */
@@ -173,6 +175,13 @@ function FocusNote({
   paper: string;
 }) {
   const openFocusTask = useStore((state) => state.openFocusTask);
+  const toggleHighlight = useStore((state) => state.toggleHighlight);
+  const highlightShape = useStore(
+    (state) => state.appearance.highlightShape ?? DEFAULT_HIGHLIGHT_SHAPE,
+  );
+  const { message } = AntApp.useApp();
+  const highlighted = Boolean(task.highlight);
+  const locked = isLockedProjectStatus(project.status);
   const due = dueBadge(task.due);
   // 已完成任务沿用截止日算出的天数，显示为绿色「完成 N 天」。
   const overdueDays = due?.tone === 'danger' && task.due ? -dueDiff(task.due) : Number.NaN;
@@ -186,19 +195,46 @@ function FocusNote({
 
   return (
     <article
-      className={`focus-note${task.done ? ' is-done' : ''}`}
-      style={{ background: paper, '--ink': ink } as CSSProperties}
+      className={`focus-note${task.done ? ' is-done' : ''}${highlighted ? ' is-highlighted' : ''}`}
+      style={{ backgroundColor: paper, '--ink': ink } as CSSProperties}
       role="button"
       tabIndex={0}
       aria-label={`${task.code} ${task.title}`}
       onClick={open}
       onKeyDown={(event) => {
+        if (event.target !== event.currentTarget) return;
         if (event.key === 'Enter' || event.key === ' ') {
           event.preventDefault();
           open();
         }
       }}
     >
+      <button
+        type="button"
+        className={`focus-tape${highlighted ? ' is-highlighted' : ''}`}
+        aria-label={highlighted ? '取消着重标记' : '标记为着重'}
+        aria-pressed={highlighted}
+        onClick={(event) => {
+          event.stopPropagation();
+          if (locked) {
+            message.info('项目已归档或终止，仅可修改项目信息');
+            return;
+          }
+          void toggleHighlight(project.id, task.id, highlighted).catch((error: unknown) => {
+            message.error(error instanceof Error ? error.message : '设置着重标记失败');
+          });
+        }}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' || event.key === ' ') event.stopPropagation();
+        }}
+      >
+        <span className="focus-tape-shape focus-tape-plain" aria-hidden="true" />
+        <HighlightMark
+          shape={highlightShape}
+          className="focus-tape-shape focus-tape-mark"
+        />
+      </button>
+
       <div className="focus-note-head">
         <span className="focus-note-code">{task.code}</span>
         {task.done ? <span className="focus-note-done">已完成</span> : null}

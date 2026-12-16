@@ -6,6 +6,7 @@ import {
   collectStats,
   flattenTasks,
   isFocused,
+  isHighlighted,
   normalizeProjectPageOrder,
   normalizeProjectTags,
   type FocusTask,
@@ -146,6 +147,7 @@ function buildFocusTasks(doc: ProjectDoc): FocusTask[] {
       due: task.fields.due,
       color: task.fields.focusColor,
       done: task.done,
+      highlight: isHighlighted(task.fields),
       latest: latest?.text.replace(/\s+/g, ' ').slice(0, 140),
       latestDate: latest?.date,
     });

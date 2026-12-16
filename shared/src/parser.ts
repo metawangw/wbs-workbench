@@ -50,6 +50,9 @@ const FIELD_ALIASES: Record<string, string> = {
   focus: 'focus',
   贴纸颜色: 'focusColor',
   focusColor: 'focusColor',
+  重点: 'highlight',
+  着重: 'highlight',
+  highlight: 'highlight',
 };
 
 const TASK_LINE = /^([ \t]*)- \[([ xX])\](?:[ \t]+(.*))?$/;
@@ -346,6 +349,7 @@ const FIELD_ORDER = [
   'isVersion',
   'focus',
   'focusColor',
+  'highlight',
   'cycle',
   'confirm',
   'progress',

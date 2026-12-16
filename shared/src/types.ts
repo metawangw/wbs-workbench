@@ -27,6 +27,8 @@ export interface TaskFields {
   focus?: string;
   /** Sticky-note background colour (`#rrggbb`) shown in 今日关注. */
   focusColor?: string;
+  /** '1' marks a 今日关注 sticky note as highlighted (ticket-stub tape). */
+  highlight?: string;
   [key: string]: string | undefined;
 }
 
@@ -95,6 +97,8 @@ export interface FocusTask {
   /** User-chosen sticky-note colour; absent = auto paper colour. */
   color?: string;
   done: boolean;
+  /** Whether the sticky note carries the 着重 marker (serrated ticket stub). */
+  highlight?: boolean;
   /** Latest progress text (single line, server-truncated). */
   latest?: string;
   latestDate?: string;

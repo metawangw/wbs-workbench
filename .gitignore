@@ -20,3 +20,6 @@ data/
 # 工具内部目录
 .workbuddy/
 .DS_Store
+
+# 发布用演示站（由 deploy/make-demo.mjs 生成，不入库）
+deploy/demo/

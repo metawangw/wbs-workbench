@@ -207,6 +207,9 @@ export default function App() {
       ) {
         event.preventDefault();
         state.showOverview();
+        // 方案 B：主动失焦，避免键盘交互把残留焦点判定为 :focus-visible 而套出轮廓框。
+        const focused = document.activeElement;
+        if (focused instanceof HTMLElement) focused.blur();
         return;
       }
 

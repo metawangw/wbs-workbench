@@ -13,6 +13,9 @@ import App from './App';
 import { useStore } from './store';
 import {
   BRAND_ACCENT,
+  DEFAULT_HIGHLIGHT_COLOR,
+  DEFAULT_HIGHLIGHT_LINE_STYLE,
+  DEFAULT_HIGHLIGHT_LINE_WIDTH,
   DEFAULT_IMP_HIGH_COLOR,
   DEFAULT_IMP_LOW_COLOR,
   DEFAULT_IMP_MID_COLOR,
@@ -66,6 +69,17 @@ function applyDocumentStyles(): void {
   root.style.setProperty('--version-color', versionColor);
   root.style.setProperty('--version-color-weak', tint(versionColor, dark ? '29' : '14'));
   root.style.setProperty('--version-color-border', tint(versionColor, dark ? '4d' : '40'));
+  // 今日关注着重标记的提示色：票根胶带、卡片描边与淡晕都跟随它。
+  const highlightColor = appearance.highlightColor || DEFAULT_HIGHLIGHT_COLOR;
+  root.style.setProperty('--focus-highlight-color', highlightColor);
+  root.style.setProperty(
+    '--focus-highlight-style',
+    appearance.highlightLineStyle || DEFAULT_HIGHLIGHT_LINE_STYLE,
+  );
+  root.style.setProperty(
+    '--focus-highlight-width',
+    `${appearance.highlightLineWidth || DEFAULT_HIGHLIGHT_LINE_WIDTH}px`,
+  );
   const priorities: Array<[string, string, string]> = [
     ['p0', appearance.p0Color || DEFAULT_P0_COLOR, DEFAULT_P0_COLOR],
     ['p1', appearance.p1Color || DEFAULT_P1_COLOR, DEFAULT_P1_COLOR],

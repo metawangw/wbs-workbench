@@ -15,6 +15,19 @@ export type ListProgressDetail = 'label' | 'date' | 'full';
 export type ListProgressAlign = 'right' | 'left';
 /** 侧边栏停靠位置。 */
 export type SidebarPosition = 'left' | 'right';
+/** 今日关注着重标记卡片描边的线型。 */
+export type HighlightLineStyle = 'solid' | 'dashed' | 'dotted' | 'none';
+/** 今日关注着重标记点击后显示的图形。 */
+export type HighlightShape =
+  | 'bowtie'
+  | 'bow'
+  | 'knot'
+  | 'fret'
+  | 'band'
+  | 'fangsheng'
+  | 'ruyi-a'
+  | 'ruyi-b'
+  | 'ruyi-d';
 
 /** 今日关注贴纸（每列）宽度范围与默认值，单位 px。 */
 export const FOCUS_CARD_WIDTH_MIN = 180;
@@ -53,6 +66,14 @@ export interface AppearanceSettings {
   showOverviewKpis: boolean;
   /** 侧边栏停靠在窗口的哪一侧。 */
   sidebarPosition: SidebarPosition;
+  /** 今日关注着重标记的提示颜色（票根胶带、卡片描边与淡晕）。 */
+  highlightColor: string;
+  /** 今日关注着重标记卡片描边的线型。 */
+  highlightLineStyle: HighlightLineStyle;
+  /** 今日关注着重标记卡片描边的粗细（px）。 */
+  highlightLineWidth: number;
+  /** 今日关注着重标记点击后显示的图形。 */
+  highlightShape: HighlightShape;
 }
 
 export interface BrandSettings {
@@ -139,6 +160,24 @@ export const DEFAULT_VERSION_COLOR = '#3538cd';
 export const DEFAULT_P0_COLOR = '#d92d20';
 export const DEFAULT_P1_COLOR = '#b54708';
 export const DEFAULT_P2_COLOR = '#475467';
+/** 今日关注着重标记的默认提示色（沿用主题蓝）。 */
+export const DEFAULT_HIGHLIGHT_COLOR = '#2563eb';
+export const HIGHLIGHT_LINE_WIDTH_MIN = 1;
+export const HIGHLIGHT_LINE_WIDTH_MAX = 4;
+export const DEFAULT_HIGHLIGHT_LINE_STYLE: HighlightLineStyle = 'solid';
+export const DEFAULT_HIGHLIGHT_LINE_WIDTH = 2;
+export const DEFAULT_HIGHLIGHT_SHAPE: HighlightShape = 'bowtie';
+export const HIGHLIGHT_SHAPE_KEYS: HighlightShape[] = [
+  'bowtie',
+  'bow',
+  'knot',
+  'fret',
+  'band',
+  'fangsheng',
+  'ruyi-a',
+  'ruyi-b',
+  'ruyi-d',
+];
 /** 重要性与优先级共用同一套三档色，视觉上「高= P0」「中= P1」「低= P2」。 */
 export const DEFAULT_IMP_HIGH_COLOR = DEFAULT_P0_COLOR;
 export const DEFAULT_IMP_MID_COLOR = DEFAULT_P1_COLOR;
@@ -186,6 +225,10 @@ export const DEFAULT_APPEARANCE: AppearanceSettings = {
   focusCardWidth: DEFAULT_FOCUS_CARD_WIDTH,
   showOverviewKpis: true,
   sidebarPosition: 'left',
+  highlightColor: DEFAULT_HIGHLIGHT_COLOR,
+  highlightLineStyle: DEFAULT_HIGHLIGHT_LINE_STYLE,
+  highlightLineWidth: DEFAULT_HIGHLIGHT_LINE_WIDTH,
+  highlightShape: DEFAULT_HIGHLIGHT_SHAPE,
 };
 
 export const DEFAULT_BRAND: BrandSettings = {
@@ -261,6 +304,27 @@ export function normalizeAppearance(value: unknown): AppearanceSettings {
     showOverviewKpis: raw.showOverviewKpis !== false,
     // 旧配置没有这个键：默认停靠左侧。
     sidebarPosition: raw.sidebarPosition === 'right' ? 'right' : 'left',
+    // 旧配置没有这个键：默认沿用主题蓝。
+    highlightColor: color(raw.highlightColor, DEFAULT_HIGHLIGHT_COLOR),
+    // 旧配置没有这些键：默认实线、2px、领结图形。
+    highlightLineStyle:
+      raw.highlightLineStyle === 'dashed' ||
+      raw.highlightLineStyle === 'dotted' ||
+      raw.highlightLineStyle === 'none'
+        ? raw.highlightLineStyle
+        : DEFAULT_HIGHLIGHT_LINE_STYLE,
+    highlightLineWidth: (() => {
+      const widthNum = Number(raw.highlightLineWidth);
+      return Number.isFinite(widthNum)
+        ? Math.max(
+            HIGHLIGHT_LINE_WIDTH_MIN,
+            Math.min(HIGHLIGHT_LINE_WIDTH_MAX, Math.round(widthNum)),
+          )
+        : DEFAULT_HIGHLIGHT_LINE_WIDTH;
+    })(),
+    highlightShape: HIGHLIGHT_SHAPE_KEYS.includes(raw.highlightShape as HighlightShape)
+      ? (raw.highlightShape as HighlightShape)
+      : DEFAULT_HIGHLIGHT_SHAPE,
   };
 }
 

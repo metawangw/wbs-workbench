@@ -177,6 +177,8 @@ interface AppState {
   toggleFocus: (projectId: string, taskId: string, focused: boolean) => Promise<void>;
   /** Change (or clear, with '') the sticky-note colour of a focused task. */
   setFocusColor: (projectId: string, taskId: string, color: string) => Promise<void>;
+  /** 今日关注着重标记：写入任务的 `highlight` 字段，不改卡片顺序。 */
+  toggleHighlight: (projectId: string, taskId: string, highlighted: boolean) => Promise<void>;
   /** Open a focused task: switch project first, then reveal the drawer. */
   openFocusTask: (projectId: string, taskId: string) => void;
 
@@ -910,6 +912,16 @@ export const useStore = create<AppState>((set, get) => ({
   setFocusColor: async (projectId, taskId, color) => {
     if (lockedProjectById(get(), projectId)) throw new Error('项目已归档或终止，仅可修改项目信息');
     await api.patchTask(projectId, taskId, { fields: { focusColor: color } });
+    await Promise.all([
+      get().refreshProjects(),
+      get().activeId === projectId ? get().refreshActive(true) : Promise.resolve(),
+    ]);
+  },
+
+  toggleHighlight: async (projectId, taskId, highlighted) => {
+    if (lockedProjectById(get(), projectId)) throw new Error('项目已归档或终止，仅可修改项目信息');
+    const next = !highlighted;
+    await api.patchTask(projectId, taskId, { fields: { highlight: next ? '1' : '' } });
     await Promise.all([
       get().refreshProjects(),
       get().activeId === projectId ? get().refreshActive(true) : Promise.resolve(),

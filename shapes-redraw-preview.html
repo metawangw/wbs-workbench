@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>如意与中国结 · 矢量重绘</title>
+<style>
+  :root {
+    --paper: #fbf9f5;
+    --ink: #25211e;
+    --ink-2: #6d655e;
+    --line: #e2dcd2;
+    --cinnabar: #d92d20;
+    --night: #24211f;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 48px 32px 72px;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 940px; margin: 0 auto; }
+  header { border-bottom: 1px solid var(--line); padding-bottom: 22px; }
+  h1 {
+    margin: 0 0 10px;
+    font-family: "Songti SC", "STSong", "Noto Serif CJK SC", serif;
+    font-size: 30px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+  }
+  .lede { margin: 0; color: var(--ink-2); font-size: 13px; line-height: 1.8; }
+  .tokens {
+    display: flex; flex-wrap: wrap; gap: 8px 20px;
+    margin-top: 16px; font-size: 12px; color: var(--ink-2);
+  }
+  .tokens b { color: var(--ink); font-weight: 600; }
+  .grid {
+    display: grid; grid-template-columns: repeat(4, 1fr);
+    gap: 14px; margin-top: 34px;
+  }
+  .card {
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: #fff;
+    padding: 22px 10px 16px;
+    text-align: center;
+  }
+  .card .art {
+    height: 54px; display: flex; align-items: center; justify-content: center;
+    color: var(--cinnabar);
+  }
+  .card .name {
+    margin-top: 12px; font-size: 13px; font-weight: 600;
+    font-family: "Songti SC", "STSong", serif; letter-spacing: 0.08em;
+  }
+  .card .note { margin-top: 4px; font-size: 11px; color: var(--ink-2); }
+  .dark {
+    margin-top: 22px; border-radius: 10px; background: var(--night);
+    padding: 22px 24px; display: flex; align-items: center; gap: 34px;
+    color: var(--cinnabar);
+  }
+  .dark .label { color: #b9b0a6; font-size: 12px; line-height: 1.7; max-width: 190px; }
+  .dark .arts { display: flex; align-items: center; gap: 30px; flex: 1; justify-content: space-around; }
+  .notes { margin-top: 34px; border-top: 1px solid var(--line); padding-top: 20px; }
+  .notes h2 { font-size: 14px; font-weight: 600; margin: 0 0 12px; letter-spacing: 0.04em; }
+  .notes ul { margin: 0; padding-left: 18px; color: var(--ink-2); font-size: 12.5px; line-height: 2; }
+  .notes b { color: var(--ink); font-weight: 600; }
+  @media (max-width: 720px) {
+    .grid { grid-template-columns: repeat(2, 1fr); }
+    .dark { flex-direction: column; align-items: flex-start; }
+    body { padding: 32px 18px 56px; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>如意与中国结 · 矢量重绘</h1>
+    <p class="lede">四个着重标记按参考图重新勾勒：云头改为连体三瓣轮廓，卷涡以遮罩镂空；中国结补齐双层菱格、四向圆环与垂穗。全部使用 currentColor，跟随设置中的提示颜色。</p>
+    <div class="tokens">
+      <span><b>色</b> 朱砂 #d92d20 / 宣纸 #fbf9f5 / 墨 #25211e</span>
+      <span><b>字</b> 宋体标题 · 无衬线注释</span>
+      <span><b>笔画</b> 1.9–2.2 / 圆头端点 / 48×26 网格</span>
+    </div>
+  </header>
+
+  <div class="grid">
+    <div class="card">
+      <div class="art">
+        <svg width="48" height="26" viewBox="0 0 48 26" aria-hidden="true">
+          <defs><mask id="p-a">
+            <rect width="48" height="26" fill="#fff" />
+            <g fill="none" stroke="#000" stroke-linecap="round">
+              <path d="M11.8 13.6 C12 11.9 10.7 10.9 9.3 11.2 C8.1 11.5 7.7 12.7 8.1 13.8" stroke-width="1.9" />
+              <path d="M12.8 6.8 C13.2 5.6 12.6 4.7 11.7 4.9 C10.9 5.1 10.6 6.1 11.2 6.8" stroke-width="1.5" />
+            </g>
+          </mask></defs>
+          <g mask="url(#p-a)" fill="currentColor">
+            <path d="M17.2 10.8 C15.6 10.4 14.4 9.6 14 8.2 C13.6 6.8 14.2 5.4 13.2 4.5 C12 3.4 10.2 4 10 5.8 C9.8 7.2 10.4 8.4 11 9.2 C8.6 8.8 6.2 9.8 5.4 11.8 C4.4 14.2 5.8 16.8 8.2 17 C8.8 17 9.4 16.8 10 16.4 C9.6 18.6 10.4 20.8 12 21.4 C13.8 22 15.2 20.2 14.6 18.2 C14.3 17.2 13.7 16.4 13 16 C14.8 15.4 16.2 14.4 17 13.6 Z" />
+          </g>
+          <path d="M16.2 12.8 C20.2 12.6 21.8 10 25.4 11 C28.4 11.8 29.8 15 33.2 14.4 C36.6 13.8 38.4 12.4 41.4 13.4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+          <circle cx="43.2" cy="13.6" r="1.9" fill="currentColor" />
+        </svg>
+      </div>
+      <div class="name">灵芝卧如意</div>
+      <div class="note">三瓣云头 · 双卷涡 · 波浪长柄</div>
+    </div>
+
+    <div class="card">
+      <div class="art">
+        <svg width="48" height="26" viewBox="0 0 48 26" aria-hidden="true">
+          <defs><mask id="p-b">
+            <rect width="48" height="26" fill="#fff" />
+            <g fill="none" stroke="#000" stroke-linecap="round">
+              <path d="M11.8 13.6 C12 11.9 10.7 10.9 9.3 11.2 C8.1 11.5 7.7 12.7 8.1 13.8" stroke-width="1.9" />
+              <path d="M12.8 6.8 C13.2 5.6 12.6 4.7 11.7 4.9 C10.9 5.1 10.6 6.1 11.2 6.8" stroke-width="1.5" />
+              <g transform="translate(48.5 0.4) scale(-0.94 0.94)">
+                <path d="M11.8 13.6 C12 11.9 10.7 10.9 9.3 11.2 C8.1 11.5 7.7 12.7 8.1 13.8" stroke-width="1.9" />
+                <path d="M12.8 6.8 C13.2 5.6 12.6 4.7 11.7 4.9 C10.9 5.1 10.6 6.1 11.2 6.8" stroke-width="1.5" />
+              </g>
+            </g>
+          </mask></defs>
+          <g mask="url(#p-b)" fill="currentColor">
+            <path d="M17.2 10.8 C15.6 10.4 14.4 9.6 14 8.2 C13.6 6.8 14.2 5.4 13.2 4.5 C12 3.4 10.2 4 10 5.8 C9.8 7.2 10.4 8.4 11 9.2 C8.6 8.8 6.2 9.8 5.4 11.8 C4.4 14.2 5.8 16.8 8.2 17 C8.8 17 9.4 16.8 10 16.4 C9.6 18.6 10.4 20.8 12 21.4 C13.8 22 15.2 20.2 14.6 18.2 C14.3 17.2 13.7 16.4 13 16 C14.8 15.4 16.2 14.4 17 13.6 Z" />
+            <g transform="translate(48.5 0.4) scale(-0.94 0.94)">
+              <path d="M17.2 10.8 C15.6 10.4 14.4 9.6 14 8.2 C13.6 6.8 14.2 5.4 13.2 4.5 C12 3.4 10.2 4 10 5.8 C9.8 7.2 10.4 8.4 11 9.2 C8.6 8.8 6.2 9.8 5.4 11.8 C4.4 14.2 5.8 16.8 8.2 17 C8.8 17 9.4 16.8 10 16.4 C9.6 18.6 10.4 20.8 12 21.4 C13.8 22 15.2 20.2 14.6 18.2 C14.3 17.2 13.7 16.4 13 16 C14.8 15.4 16.2 14.4 17 13.6 Z" />
+            </g>
+          </g>
+          <path d="M16.4 12.9 C19.8 13.1 21.4 10.6 24 11.4 C26.6 12.2 27.6 14.8 30.6 13.4 C31.8 12.8 32.6 12.8 33.6 12.9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+        </svg>
+      </div>
+      <div class="name">双头如意</div>
+      <div class="note">左右云头镜像 · 中段细波柄</div>
+    </div>
+
+    <div class="card">
+      <div class="art">
+        <svg width="48" height="26" viewBox="0 0 48 26" aria-hidden="true">
+          <g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M16.2 12.6 C16.2 7.8 19.6 5 24 5 C28.4 5 31.8 7.8 31.8 12.6" />
+            <path d="M16.2 12.6 L24 22.4 L31.8 12.6" />
+            <path d="M24 17.6 V 21.6" />
+            <path d="M14.4 12.8 H16.2 M31.8 12.6 H33.6" />
+            <path d="M14.4 12.8 C12.4 9.2 8.2 8.8 6.2 11.2 C4.4 13.4 5.4 16.6 7.8 17.2 C9.6 17.6 11.2 16.2 11 14.4 C10.8 13 9.4 12.6 8.6 13.4" />
+            <path d="M33.6 12.8 C35.6 9.2 39.8 8.8 41.8 11.2 C43.6 13.4 42.6 16.6 40.2 17.2 C38.4 17.6 36.8 16.2 37 14.4 C37.2 13 38.6 12.6 39.4 13.4" />
+          </g>
+        </svg>
+      </div>
+      <div class="name">如意云头</div>
+      <div class="note">线描拱顶 · 双侧卷云 · 尖底竖纹</div>
+    </div>
+
+    <div class="card">
+      <div class="art">
+        <svg width="42" height="25" viewBox="0 0 44 26" aria-hidden="true">
+          <g fill="none" stroke="currentColor" stroke-linejoin="round">
+            <path d="M22 3.6 L31.4 13 L22 22.4 L12.6 13 Z" stroke-width="2" />
+            <path d="M22 7.8 L27.2 13 L22 18.2 L16.8 13 Z" stroke-width="1.9" />
+            <g stroke-width="2.1">
+              <circle cx="22" cy="3.3" r="2.5" />
+              <circle cx="11.7" cy="13" r="2.5" />
+              <circle cx="32.3" cy="13" r="2.5" />
+              <circle cx="22" cy="22.5" r="2.2" />
+            </g>
+            <path d="M20.8 24.2 L19.2 25.8 M23.2 24.2 L24.8 25.8 M22 24.6 V 26" stroke-width="1.9" stroke-linecap="round" />
+          </g>
+          <path d="M22 11.2 L23.8 13 L22 14.8 L20.2 13 Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" />
+        </svg>
+      </div>
+      <div class="name">中国结</div>
+      <div class="note">双层菱格 · 四向圆环 · 垂穗</div>
+    </div>
+  </div>
+
+  <div class="dark">
+    <div class="label">currentColor 验证：换底色与提示色后，图形无需改路径。</div>
+    <div class="arts">
+      <svg width="48" height="26" viewBox="0 0 48 26" aria-hidden="true">
+        <defs><mask id="p-dark">
+          <rect width="48" height="26" fill="#fff" />
+          <g fill="none" stroke="#000" stroke-width="1.9" stroke-linecap="round">
+            <path d="M11.8 13.6 C12 11.9 10.7 10.9 9.3 11.2 C8.1 11.5 7.7 12.7 8.1 13.8" />
+            <path d="M12.8 6.8 C13.2 5.6 12.6 4.7 11.7 4.9 C10.9 5.1 10.6 6.1 11.2 6.8" stroke-width="1.5" />
+          </g>
+        </mask></defs>
+        <g mask="url(#p-dark)" fill="currentColor">
+          <path d="M17.2 10.8 C15.6 10.4 14.4 9.6 14 8.2 C13.6 6.8 14.2 5.4 13.2 4.5 C12 3.4 10.2 4 10 5.8 C9.8 7.2 10.4 8.4 11 9.2 C8.6 8.8 6.2 9.8 5.4 11.8 C4.4 14.2 5.8 16.8 8.2 17 C8.8 17 9.4 16.8 10 16.4 C9.6 18.6 10.4 20.8 12 21.4 C13.8 22 15.2 20.2 14.6 18.2 C14.3 17.2 13.7 16.4 13 16 C14.8 15.4 16.2 14.4 17 13.6 Z" />
+        </g>
+        <path d="M16.2 12.8 C20.2 12.6 21.8 10 25.4 11 C28.4 11.8 29.8 15 33.2 14.4 C36.6 13.8 38.4 12.4 41.4 13.4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+        <circle cx="43.2" cy="13.6" r="1.9" fill="currentColor" />
+      </svg>
+      <svg width="48" height="26" viewBox="0 0 48 26" aria-hidden="true">
+        <defs><mask id="p-dark-b">
+          <rect width="48" height="26" fill="#fff" />
+          <g fill="none" stroke="#000" stroke-width="1.9" stroke-linecap="round">
+            <path d="M11.8 13.6 C12 11.9 10.7 10.9 9.3 11.2 C8.1 11.5 7.7 12.7 8.1 13.8" />
+            <g transform="translate(48.5 0.4) scale(-0.94 0.94)"><path d="M11.8 13.6 C12 11.9 10.7 10.9 9.3 11.2 C8.1 11.5 7.7 12.7 8.1 13.8" /></g>
+          </g>
+        </mask></defs>
+        <g mask="url(#p-dark-b)" fill="currentColor">
+          <path d="M17.2 10.8 C15.6 10.4 14.4 9.6 14 8.2 C13.6 6.8 14.2 5.4 13.2 4.5 C12 3.4 10.2 4 10 5.8 C9.8 7.2 10.4 8.4 11 9.2 C8.6 8.8 6.2 9.8 5.4 11.8 C4.4 14.2 5.8 16.8 8.2 17 C8.8 17 9.4 16.8 10 16.4 C9.6 18.6 10.4 20.8 12 21.4 C13.8 22 15.2 20.2 14.6 18.2 C14.3 17.2 13.7 16.4 13 16 C14.8 15.4 16.2 14.4 17 13.6 Z" />
+          <g transform="translate(48.5 0.4) scale(-0.94 0.94)"><path d="M17.2 10.8 C15.6 10.4 14.4 9.6 14 8.2 C13.6 6.8 14.2 5.4 13.2 4.5 C12 3.4 10.2 4 10 5.8 C9.8 7.2 10.4 8.4 11 9.2 C8.6 8.8 6.2 9.8 5.4 11.8 C4.4 14.2 5.8 16.8 8.2 17 C8.8 17 9.4 16.8 10 16.4 C9.6 18.6 10.4 20.8 12 21.4 C13.8 22 15.2 20.2 14.6 18.2 C14.3 17.2 13.7 16.4 13 16 C14.8 15.4 16.2 14.4 17 13.6 Z" /></g>
+        </g>
+        <path d="M16.4 12.9 C19.8 13.1 21.4 10.6 24 11.4 C26.6 12.2 27.6 14.8 30.6 13.4 C31.8 12.8 32.6 12.8 33.6 12.9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+      </svg>
+      <svg width="48" height="26" viewBox="0 0 48 26" aria-hidden="true">
+        <g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M16.2 12.6 C16.2 7.8 19.6 5 24 5 C28.4 5 31.8 7.8 31.8 12.6" />
+          <path d="M16.2 12.6 L24 22.4 L31.8 12.6" />
+          <path d="M24 17.6 V 21.6" />
+          <path d="M14.4 12.8 H16.2 M31.8 12.6 H33.6" />
+          <path d="M14.4 12.8 C12.4 9.2 8.2 8.8 6.2 11.2 C4.4 13.4 5.4 16.6 7.8 17.2 C9.6 17.6 11.2 16.2 11 14.4 C10.8 13 9.4 12.6 8.6 13.4" />
+          <path d="M33.6 12.8 C35.6 9.2 39.8 8.8 41.8 11.2 C43.6 13.4 42.6 16.6 40.2 17.2 C38.4 17.6 36.8 16.2 37 14.4 C37.2 13 38.6 12.6 39.4 13.4" />
+        </g>
+      </svg>
+      <svg width="42" height="25" viewBox="0 0 44 26" aria-hidden="true">
+        <g fill="none" stroke="currentColor" stroke-linejoin="round">
+          <path d="M22 3.6 L31.4 13 L22 22.4 L12.6 13 Z" stroke-width="2" />
+          <path d="M22 7.8 L27.2 13 L22 18.2 L16.8 13 Z" stroke-width="1.9" />
+          <g stroke-width="2.1">
+            <circle cx="22" cy="3.3" r="2.5" /><circle cx="11.7" cy="13" r="2.5" />
+            <circle cx="32.3" cy="13" r="2.5" /><circle cx="22" cy="22.5" r="2.2" />
+          </g>
+          <path d="M20.8 24.2 L19.2 25.8 M23.2 24.2 L24.8 25.8 M22 24.6 V 26" stroke-width="1.9" stroke-linecap="round" />
+        </g>
+        <path d="M22 11.2 L23.8 13 L22 14.8 L20.2 13 Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" />
+      </svg>
+    </div>
+  </div>
+
+  <div class="notes">
+    <h2>设计笔记</h2>
+    <ul>
+      <li><b>形态</b>：三瓣云头用一条闭合贝塞尔曲线连体勾出，取代原先三个圆的叠加，避免「米老鼠」式轮廓；上瓣收成卷勾，下瓣收成圆坠。</li>
+      <li><b>镂空</b>：云头内的 C 形卷涡由 mask 抠成透明，不写死白色，深色底与自定义提示色下都成立。</li>
+      <li><b>对称</b>：双头如意的右云头用镜像变换复用同一路径，并缩至 0.94，与参考图左右略不等大的手感一致。</li>
+      <li><b>线描</b>：如意云头保持纯描边，拱顶、尖底、中竖纹与两侧螺旋共用一个线宽，短横把卷云与肩部连起来。</li>
+      <li><b>中国结</b>：外菱格 + 内菱格 + 中心小菱形构成三层，四向圆环相扣，底部三笔垂穗收尾。</li>
+    </ul>
+  </div>
+</div>
+</body>
+</html>

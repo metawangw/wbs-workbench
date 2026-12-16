@@ -5,7 +5,6 @@ import {
   Input,
   Modal,
   Popover,
-  Segmented,
   Select,
   Slider,
   Switch,
@@ -18,6 +17,7 @@ import {
   BgColorsOutlined,
   CheckOutlined,
   DeleteOutlined,
+  DownOutlined,
   FolderOpenOutlined,
   PlusOutlined,
   ReloadOutlined,
@@ -27,12 +27,22 @@ import {
 import { useStore } from '../store';
 import DirPicker from './DirPicker';
 import { brandGlyphStyle } from './atoms';
+import HighlightMark, {
+  HIGHLIGHT_SHAPE_GROUPS,
+  highlightShapeLabel,
+} from './HighlightMark';
 import StatusIcon from './StatusIcon';
 import {
   DEFAULT_BRAND,
   DEFAULT_CREATED_COLOR,
   DEFAULT_FOCUS_CARD_WIDTH,
+  DEFAULT_HIGHLIGHT_COLOR,
+  DEFAULT_HIGHLIGHT_LINE_STYLE,
+  DEFAULT_HIGHLIGHT_LINE_WIDTH,
+  DEFAULT_HIGHLIGHT_SHAPE,
   FOCUS_CARD_WIDTH_MAX,
+  HIGHLIGHT_LINE_WIDTH_MAX,
+  HIGHLIGHT_LINE_WIDTH_MIN,
   FOCUS_CARD_WIDTH_MIN,
   DEFAULT_IMP_HIGH_COLOR,
   DEFAULT_IMP_LOW_COLOR,
@@ -49,6 +59,8 @@ import {
   PROJECT_STATUS_ICONS,
   STATUS_COLOR_POOL,
   type FontSize,
+  type HighlightLineStyle,
+  type HighlightShape,
   type ListProgressAlign,
   type ListProgressDetail,
   type PageStyle,
@@ -73,7 +85,7 @@ const SECTIONS: Array<{
   {
     key: 'appearance',
     label: '外观',
-    keywords: '主题 颜色 字号 紧凑 优先级 标记 暗色 最新进展 靠左 靠右 今日关注 贴纸 宽度 侧边栏 左侧 右侧 停靠 位置',
+    keywords: '主题 颜色 字号 紧凑 优先级 标记 提示 着重 高亮 票根 暗色 最新进展 靠左 靠右 今日关注 贴纸 宽度 侧边栏 左侧 右侧 停靠 位置 线条 线型 粗细 实线 虚线 点线 无线条 描边 图形 形状 款式 领结 蝴蝶结 中国结 回纹 方胜 如意',
     icon: <BgColorsOutlined />,
   },
   {
@@ -309,6 +321,63 @@ function StatusIconPicker({
         aria-label={`${name}的图标`}
       >
         <StatusIcon icon={value} color={color} size={15} />
+      </button>
+    </Popover>
+  );
+}
+
+/** 图形选择器：与状态图标选择器同款，所有图形在同一个面板里集中展示，按组排列。 */
+function HighlightShapePicker({
+  value,
+  onChange,
+}: {
+  value: HighlightShape;
+  onChange: (shape: HighlightShape) => void;
+}) {
+  const label = highlightShapeLabel(value);
+  return (
+    <Popover
+      trigger="click"
+      placement="bottomRight"
+      title="选择图形"
+      content={
+        <div className="highlight-shape-panel">
+          <div className="highlight-shape-grid" role="listbox" aria-label="着重标记图形">
+            {HIGHLIGHT_SHAPE_GROUPS.flatMap((group) =>
+              group.shapes.map((item) => (
+                <button
+                  type="button"
+                  key={item.value}
+                  role="option"
+                  title={`${group.title} · ${item.label}`}
+                  aria-selected={item.value === value}
+                  className={`highlight-shape-option${
+                    item.value === value ? ' is-active' : ''
+                  }`}
+                  onClick={() => onChange(item.value)}
+                >
+                  <span className="highlight-shape-preview">
+                    <HighlightMark shape={item.value} />
+                  </span>
+                  <span className="highlight-shape-name">{item.label}</span>
+                </button>
+              )),
+            )}
+          </div>
+        </div>
+      }
+    >
+      <button
+        type="button"
+        className="highlight-shape-trigger"
+        aria-label="选择图形"
+        title={`当前图形：${label}`}
+      >
+        <span className="highlight-shape-preview">
+          <HighlightMark shape={value} />
+        </span>
+        <span className="highlight-shape-current">{label}</span>
+        <DownOutlined />
       </button>
     </Popover>
   );
@@ -655,13 +724,14 @@ export default function SettingsModal() {
 
               <SectionCard title="侧边栏">
                 <SettingRow title="停靠位置" desc="切换侧栏显示在窗口左侧或右侧">
-                  <Segmented<SidebarPosition>
+                  <Select<SidebarPosition>
                     value={appearance.sidebarPosition ?? 'left'}
                     onChange={(sidebarPosition) => setAppearance({ sidebarPosition })}
                     options={[
                       { value: 'left', label: '左侧' },
                       { value: 'right', label: '右侧' },
                     ]}
+                    style={{ width: 148 }}
                   />
                 </SettingRow>
               </SectionCard>
@@ -684,6 +754,75 @@ export default function SettingsModal() {
                         setAppearance({ focusCardWidth: DEFAULT_FOCUS_CARD_WIDTH })
                       }
                       aria-label="恢复默认贴纸宽度"
+                    >
+                      <ReloadOutlined />
+                    </button>
+                  </Tooltip>
+                </SettingRow>
+                <SettingRow
+                  title="图形"
+                  desc="着重标记点击后显示的图形"
+                >
+                  <HighlightShapePicker
+                    value={appearance.highlightShape ?? DEFAULT_HIGHLIGHT_SHAPE}
+                    onChange={(highlightShape) => setAppearance({ highlightShape })}
+                  />
+                </SettingRow>
+                <SettingRow
+                  title="提示颜色"
+                  desc="今日关注着重标记的胶带、描边与淡晕颜色"
+                >
+                  <ColorControl
+                    label="提示颜色"
+                    value={appearance.highlightColor || DEFAULT_HIGHLIGHT_COLOR}
+                    onChange={(highlightColor) => setAppearance({ highlightColor })}
+                    onReset={() => setAppearance({ highlightColor: DEFAULT_HIGHLIGHT_COLOR })}
+                  />
+                </SettingRow>
+                <SettingRow
+                  title="线条类型"
+                  desc="着重标记卡片描边的线型"
+                >
+                  <Select<HighlightLineStyle>
+                    value={appearance.highlightLineStyle ?? DEFAULT_HIGHLIGHT_LINE_STYLE}
+                    onChange={(highlightLineStyle) => setAppearance({ highlightLineStyle })}
+                    options={[
+                      { value: 'solid', label: '实线' },
+                      { value: 'dashed', label: '虚线' },
+                      { value: 'dotted', label: '点线' },
+                      { value: 'none', label: '无线条' },
+                    ]}
+                    style={{ width: 148 }}
+                  />
+                </SettingRow>
+                <SettingRow
+                  title="线条粗细"
+                  desc="着重标记卡片描边的宽度"
+                >
+                  <Slider
+                    className="ob-line-width-slider"
+                    min={HIGHLIGHT_LINE_WIDTH_MIN}
+                    max={HIGHLIGHT_LINE_WIDTH_MAX}
+                    step={1}
+                    disabled={
+                      (appearance.highlightLineStyle ?? DEFAULT_HIGHLIGHT_LINE_STYLE) === 'none'
+                    }
+                    value={appearance.highlightLineWidth ?? DEFAULT_HIGHLIGHT_LINE_WIDTH}
+                    onChange={(highlightLineWidth) => setAppearance({ highlightLineWidth })}
+                  />
+                  <Tooltip title="恢复默认">
+                    <button
+                      type="button"
+                      className="ob-color-reset"
+                      disabled={
+                        (appearance.highlightLineStyle ?? DEFAULT_HIGHLIGHT_LINE_STYLE) === 'none'
+                      }
+                      onClick={() =>
+                        setAppearance({
+                          highlightLineWidth: DEFAULT_HIGHLIGHT_LINE_WIDTH,
+                        })
+                      }
+                      aria-label="恢复默认线条粗细"
                     >
                       <ReloadOutlined />
                     </button>

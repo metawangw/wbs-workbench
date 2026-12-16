@@ -4971,10 +4971,22 @@ body.compact-ui .drawer-section {
 }
 
 .ob-radius-slider {
-  width: 170px;
+  width: 200px;
 }
 
 .ob-focus-width-slider {
+  width: 200px;
+  margin-right: 4px;
+}
+
+/* 设置 → 今日关注 · 无线条时禁用粗细控件 */
+.ob-color-reset:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+
+/* 设置 → 今日关注 · 线条粗细滑块 */
+.ob-line-width-slider {
   width: 200px;
   margin-right: 4px;
 }
@@ -5598,19 +5610,207 @@ body.compact-ui .drawer-section {
   transition: transform 0.15s ease, box-shadow 0.15s ease;
 }
 
-/* 顶部一小段胶带，做出贴纸的纸张感。 */
-.focus-note::before {
-  content: '';
+/* 顶部居中的胶带可点击：点击切换着重标记；标记后换成实心锯齿票根。 */
+.focus-tape {
   position: absolute;
-  top: -5px;
+  top: -13px;
   left: 50%;
+  transform: translateX(-50%);
+  width: 64px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  z-index: 3;
+}
+
+.focus-tape:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+  border-radius: 8px;
+}
+
+.focus-tape-shape {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transition: opacity 0.16s ease, transform 0.16s ease;
+}
+
+.focus-tape-plain {
   width: 46px;
   height: 10px;
-  transform: translateX(-50%) rotate(-1.2deg);
   border-radius: 2px;
   background: rgba(255, 255, 255, 0.62);
   box-shadow: 0 1px 2px rgba(16, 24, 40, 0.08);
+  transform: translate(-50%, -50%) rotate(-1.2deg);
+}
+
+.focus-tape:hover .focus-tape-plain {
+  background: rgba(255, 255, 255, 0.86);
+  transform: translate(-50%, -56%) rotate(-1.2deg);
+}
+
+.focus-tape-mark {
+  color: var(--focus-highlight-color, var(--primary));
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(0.55);
+  filter: drop-shadow(
+    0 1px 2px color-mix(in srgb, var(--focus-highlight-color, var(--primary)) 36%, transparent)
+  );
   pointer-events: none;
+}
+
+.highlight-mark-bowtie { width: 38px; height: 19px; }
+.highlight-mark-bow { width: 48px; height: 28px; }
+.highlight-mark-knot { width: 42px; height: 25px; }
+.highlight-mark-fret { width: 46px; height: 27px; }
+.highlight-mark-band { width: 52px; height: 13px; }
+.highlight-mark-fangsheng { width: 46px; height: 20px; }
+.highlight-mark-ruyi-a,
+.highlight-mark-ruyi-b,
+.highlight-mark-ruyi-d { width: 48px; height: 26px; }
+
+/* 设置 → 今日关注 · 图形选择面板（与状态图标选择器同款交互） */
+.highlight-shape-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 148px;
+  height: 32px;
+  padding: 0 8px 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card, #fff);
+  color: var(--text);
+  font-size: 13px;
+  cursor: pointer;
+  transition: border-color 0.16s ease, background 0.16s ease;
+}
+
+.highlight-shape-trigger:hover {
+  border-color: var(--primary);
+}
+
+.highlight-shape-trigger:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+
+.highlight-shape-trigger .anticon {
+  margin-left: auto;
+  font-size: 10px;
+  color: var(--text-3);
+}
+
+.highlight-shape-current {
+  white-space: nowrap;
+}
+
+.highlight-shape-preview {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  color: var(--focus-highlight-color, var(--primary));
+}
+
+.highlight-shape-trigger .highlight-shape-preview {
+  width: 36px;
+  height: 24px;
+}
+
+.highlight-shape-trigger .highlight-shape-preview .highlight-mark {
+  max-width: 36px;
+  max-height: 24px;
+  width: auto;
+  height: auto;
+}
+
+.highlight-shape-panel {
+  width: 300px;
+}
+
+.highlight-shape-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 96px);
+  gap: 6px;
+}
+
+.highlight-shape-option {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  width: 96px;
+  min-height: 54px;
+  padding: 4px 4px 4px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+  transition: background 0.16s ease, border-color 0.16s ease;
+}
+
+.highlight-shape-option:hover {
+  background: var(--surface-soft);
+}
+
+.highlight-shape-option.is-active {
+  border-color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 8%, transparent);
+}
+
+.highlight-shape-option .highlight-shape-preview {
+  height: 28px;
+  width: 100%;
+}
+
+.highlight-shape-option .highlight-shape-preview .highlight-mark {
+  max-width: 58px;
+  max-height: 28px;
+}
+
+.highlight-shape-name {
+  color: var(--text-2);
+  font-size: 11px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.highlight-shape-option.is-active .highlight-shape-name {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.focus-tape.is-highlighted .focus-tape-plain {
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(0.6) rotate(-1.2deg);
+  pointer-events: none;
+}
+
+.focus-tape.is-highlighted:hover .focus-tape-plain {
+  background: rgba(255, 255, 255, 0.62);
+  transform: translate(-50%, -50%) scale(0.6) rotate(-1.2deg);
+}
+
+.focus-tape.is-highlighted .focus-tape-mark {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+}
+
+.focus-tape.is-highlighted:hover .focus-tape-mark {
+  transform: translate(-50%, -56%) scale(1.05);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .focus-tape-shape {
+    transition: none;
+  }
 }
 
 .focus-note:hover {
@@ -5623,6 +5823,21 @@ body.compact-ui .drawer-section {
 .focus-note:focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
+}
+
+/* 着重标记：提示色描边 + 极淡提示色晕底，保留原纸色与列内位置。 */
+.focus-note.is-highlighted,
+.focus-note.is-highlighted:hover {
+  border-color: var(--focus-highlight-color, var(--primary));
+  border-style: var(--focus-highlight-style, solid);
+  border-width: var(--focus-highlight-width, 2px);
+  background-image: linear-gradient(
+    color-mix(in srgb, var(--focus-highlight-color, var(--primary)) 9%, transparent),
+    color-mix(in srgb, var(--focus-highlight-color, var(--primary)) 9%, transparent)
+  );
+  box-shadow:
+    0 12px 22px -16px
+      color-mix(in srgb, var(--focus-highlight-color, var(--primary)) 45%, transparent);
 }
 
 .focus-note.is-done {
@@ -5661,13 +5876,23 @@ body.compact-ui .drawer-section {
   display: flex;
   align-items: center;
   gap: 1px;
-  opacity: 0.5;
+  opacity: 0;
+  pointer-events: none;
   transition: opacity 0.14s ease;
 }
 
 .focus-note:hover .focus-note-actions,
-.focus-note:focus-within .focus-note-actions {
+.focus-note:has(:focus-visible) .focus-note-actions {
   opacity: 1;
+  pointer-events: auto;
+}
+
+/* 触屏没有悬浮：操作区常显，保证可点。 */
+@media (hover: none) {
+  .focus-note-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
 
 .focus-note-icon {
