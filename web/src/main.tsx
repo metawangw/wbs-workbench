@@ -69,7 +69,7 @@ function applyDocumentStyles(): void {
   root.style.setProperty('--version-color', versionColor);
   root.style.setProperty('--version-color-weak', tint(versionColor, dark ? '29' : '14'));
   root.style.setProperty('--version-color-border', tint(versionColor, dark ? '4d' : '40'));
-  // 今日关注着重标记的提示色：票根胶带、卡片描边与淡晕都跟随它。
+  // 今日关注着重标记的提示色：票根胶带与卡片描边跟随它，卡片不加淡晕。
   const highlightColor = appearance.highlightColor || DEFAULT_HIGHLIGHT_COLOR;
   root.style.setProperty('--focus-highlight-color', highlightColor);
   root.style.setProperty(

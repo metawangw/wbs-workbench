@@ -5825,16 +5825,12 @@ body.compact-ui .drawer-section {
   outline-offset: 2px;
 }
 
-/* 着重标记：提示色描边 + 极淡提示色晕底，保留原纸色与列内位置。 */
+/* 着重标记：提示色描边（线型/粗细可调），不为主体加淡晕背景。 */
 .focus-note.is-highlighted,
 .focus-note.is-highlighted:hover {
   border-color: var(--focus-highlight-color, var(--primary));
   border-style: var(--focus-highlight-style, solid);
   border-width: var(--focus-highlight-width, 2px);
-  background-image: linear-gradient(
-    color-mix(in srgb, var(--focus-highlight-color, var(--primary)) 9%, transparent),
-    color-mix(in srgb, var(--focus-highlight-color, var(--primary)) 9%, transparent)
-  );
   box-shadow:
     0 12px 22px -16px
       color-mix(in srgb, var(--focus-highlight-color, var(--primary)) 45%, transparent);
