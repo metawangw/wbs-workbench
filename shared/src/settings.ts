@@ -28,6 +28,11 @@ export type HighlightShape =
   | 'ruyi-a'
   | 'ruyi-b'
   | 'ruyi-d';
+/** 页面脱敏方式：雾幕（强模糊）/ 暗化（压暗去饱和）。 */
+export type PrivacyMode = 'frost' | 'dim';
+export const PRIVACY_MODE_KEYS: PrivacyMode[] = ['frost', 'dim'];
+/** 无操作自动脱敏的可选时长（分钟）。 */
+export const PRIVACY_IDLE_MINUTES = [1, 3, 5, 10, 15, 30] as const;
 
 /** 今日关注贴纸（每列）宽度范围与默认值，单位 px。 */
 export const FOCUS_CARD_WIDTH_MIN = 180;
@@ -66,7 +71,7 @@ export interface AppearanceSettings {
   showOverviewKpis: boolean;
   /** 侧边栏停靠在窗口的哪一侧。 */
   sidebarPosition: SidebarPosition;
-  /** 今日关注着重标记的提示颜色（票根胶带、卡片描边与淡晕）。 */
+  /** 今日关注着重标记的提示颜色（票根胶带与卡片描边）。 */
   highlightColor: string;
   /** 今日关注着重标记卡片描边的线型。 */
   highlightLineStyle: HighlightLineStyle;
@@ -74,6 +79,14 @@ export interface AppearanceSettings {
   highlightLineWidth: number;
   /** 今日关注着重标记点击后显示的图形。 */
   highlightShape: HighlightShape;
+  /** 是否启用页面脱敏（h/H 快捷键与闲置自动脱敏）。 */
+  privacyEnabled: boolean;
+  /** 页面脱敏的视觉方式。 */
+  privacyMode: PrivacyMode;
+  /** 是否启用「无操作一段时间后自动脱敏」。 */
+  privacyTimerEnabled: boolean;
+  /** 无操作多少分钟后自动脱敏。 */
+  privacyIdleMinutes: number;
 }
 
 export interface BrandSettings {
@@ -167,6 +180,8 @@ export const HIGHLIGHT_LINE_WIDTH_MAX = 4;
 export const DEFAULT_HIGHLIGHT_LINE_STYLE: HighlightLineStyle = 'solid';
 export const DEFAULT_HIGHLIGHT_LINE_WIDTH = 2;
 export const DEFAULT_HIGHLIGHT_SHAPE: HighlightShape = 'bowtie';
+export const DEFAULT_PRIVACY_MODE: PrivacyMode = 'frost';
+export const DEFAULT_PRIVACY_IDLE_MINUTES = 5;
 export const HIGHLIGHT_SHAPE_KEYS: HighlightShape[] = [
   'bowtie',
   'bow',
@@ -229,6 +244,10 @@ export const DEFAULT_APPEARANCE: AppearanceSettings = {
   highlightLineStyle: DEFAULT_HIGHLIGHT_LINE_STYLE,
   highlightLineWidth: DEFAULT_HIGHLIGHT_LINE_WIDTH,
   highlightShape: DEFAULT_HIGHLIGHT_SHAPE,
+  privacyEnabled: false,
+  privacyMode: DEFAULT_PRIVACY_MODE,
+  privacyTimerEnabled: false,
+  privacyIdleMinutes: DEFAULT_PRIVACY_IDLE_MINUTES,
 };
 
 export const DEFAULT_BRAND: BrandSettings = {
@@ -325,6 +344,17 @@ export function normalizeAppearance(value: unknown): AppearanceSettings {
     highlightShape: HIGHLIGHT_SHAPE_KEYS.includes(raw.highlightShape as HighlightShape)
       ? (raw.highlightShape as HighlightShape)
       : DEFAULT_HIGHLIGHT_SHAPE,
+    // 旧配置没有脱敏字段：默认关闭，方式雾幕，计时器关闭，闲置 5 分钟。
+    privacyEnabled: raw.privacyEnabled === true,
+    privacyMode: PRIVACY_MODE_KEYS.includes(raw.privacyMode as PrivacyMode)
+      ? (raw.privacyMode as PrivacyMode)
+      : DEFAULT_PRIVACY_MODE,
+    privacyTimerEnabled: raw.privacyTimerEnabled === true,
+    privacyIdleMinutes: (PRIVACY_IDLE_MINUTES as readonly number[]).includes(
+      Number(raw.privacyIdleMinutes),
+    )
+      ? Number(raw.privacyIdleMinutes)
+      : DEFAULT_PRIVACY_IDLE_MINUTES,
   };
 }
 

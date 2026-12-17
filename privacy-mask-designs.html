@@ -1,0 +1,353 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>页面脱敏 · 四版样张</title>
+<style>
+  :root {
+    --ink: #0e1116;
+    --ink-2: #171c23;
+    --paper: #e8e6e1;
+    --cinnabar: #c9302c;
+    --slate: #8a9199;
+    --line: #2a313b;
+    --mono: ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+    --serif: "Songti SC", "STSong", "Noto Serif CJK SC", serif;
+    --sans: "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh;
+    background: var(--ink); color: var(--paper);
+    font-family: var(--sans); -webkit-font-smoothing: antialiased;
+  }
+  button { font-family: inherit; }
+
+  /* 顶栏 */
+  .top {
+    display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
+    padding: 20px 28px; border-bottom: 1px solid var(--line);
+  }
+  .mark {
+    width: 30px; height: 30px; flex: none;
+    border: 2px solid var(--cinnabar); border-radius: 3px;
+    display: grid; place-items: center;
+    color: var(--cinnabar); font-family: var(--serif);
+    font-size: 15px; font-weight: 700; letter-spacing: -1px;
+  }
+  h1 {
+    margin: 0; font-family: var(--serif); font-size: 21px;
+    font-weight: 600; letter-spacing: 0.12em;
+  }
+  .sub { color: var(--slate); font-size: 12px; font-family: var(--mono); }
+  .top-right { margin-left: auto; display: flex; align-items: center; gap: 18px; }
+  .keycap {
+    display: inline-grid; place-items: center; min-width: 24px; height: 24px;
+    padding: 0 5px; border: 1px solid #3b4450; border-bottom-width: 2px;
+    border-radius: 4px; background: var(--ink-2);
+    color: var(--paper); font-family: var(--mono); font-size: 12px;
+  }
+  .switch-label {
+    display: inline-flex; align-items: center; gap: 9px;
+    color: var(--slate); font-size: 12px; cursor: pointer;
+  }
+  .switch-label input { accent-color: var(--cinnabar); width: 15px; height: 15px; }
+  .status {
+    font-family: var(--mono); font-size: 11px; letter-spacing: 0.08em;
+    color: var(--slate); border: 1px solid var(--line);
+    padding: 5px 9px; border-radius: 4px;
+  }
+  .status.on { color: var(--paper); border-color: var(--cinnabar); background: rgba(201,48,44,.14); }
+
+  /* 三栏 */
+  .layout {
+    display: grid; grid-template-columns: 184px minmax(0, 1fr) 236px;
+    gap: 22px; padding: 26px 28px 40px; max-width: 1320px; margin: 0 auto;
+  }
+  .rail-title, .note-title {
+    margin: 0 0 12px; font-family: var(--mono); font-size: 10px;
+    letter-spacing: 0.16em; color: var(--slate); text-transform: none;
+  }
+  .plans { display: grid; gap: 8px; }
+  .plan-btn {
+    display: flex; align-items: center; gap: 10px; width: 100%;
+    padding: 12px 13px; text-align: left; cursor: pointer;
+    border: 1px solid var(--line); border-radius: 7px;
+    background: transparent; color: var(--slate); transition: none;
+  }
+  .plan-btn:hover { border-color: #45505e; color: var(--paper); }
+  .plan-btn:focus-visible, .switch-label:focus-within {
+    outline: 2px solid var(--cinnabar); outline-offset: 2px;
+  }
+  .plan-btn[aria-pressed="true"] {
+    border-color: var(--cinnabar); color: var(--paper);
+    background: rgba(201,48,44,.1);
+  }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: #3b4450; flex: none; }
+  .plan-btn[aria-pressed="true"] .dot { background: var(--cinnabar); }
+  .plan-btn b { font-weight: 600; font-size: 13px; }
+  .plan-btn small { display: block; font-family: var(--mono); font-size: 10px; margin-top: 3px; opacity: .8; }
+
+  /* 演示舞台 */
+  .stage-wrap { min-width: 0; }
+  .stage-head {
+    display: flex; justify-content: space-between; align-items: baseline;
+    margin-bottom: 12px; gap: 12px; flex-wrap: wrap;
+  }
+  .stage-head strong { font-family: var(--serif); font-size: 16px; letter-spacing: .06em; }
+  .stage-hint { color: var(--slate); font-size: 11px; font-family: var(--mono); }
+  .stage {
+    position: relative; overflow: hidden;
+    border: 1px solid var(--line); border-radius: 9px;
+    background: #f5f4f1; color: #1d2128;
+    min-height: 430px; padding: 20px;
+  }
+  .board-head {
+    display: flex; align-items: center; justify-content: space-between;
+    padding-bottom: 14px; border-bottom: 1px solid #dedbd4;
+  }
+  .board-head h2 { margin: 0; font-size: 15px; font-family: var(--serif); letter-spacing: .05em; }
+  .chips { display: flex; gap: 6px; }
+  .chip { font-size: 10px; padding: 3px 8px; border-radius: 20px; background: #e7e4dd; color: #555c66; }
+  .cols { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 16px; }
+  .col-title { font-size: 11px; color: #6b7280; margin-bottom: 9px; font-family: var(--mono); }
+  .task {
+    border: 1px solid #e2ded6; border-radius: 6px; background: #fff;
+    padding: 11px 12px; margin-bottom: 9px; min-height: 76px;
+  }
+  .task .t { font-size: 12px; font-weight: 600; margin-bottom: 7px; }
+  .task .m { font-size: 10px; color: #7b828c; font-family: var(--mono); }
+  .task .bar { height: 4px; border-radius: 3px; background: #d94136; margin-top: 10px; width: 62%; }
+  .task.blue .bar { background: #3f6fb5; width: 38%; }
+  .task.green .bar { background: #4c8a5c; width: 81%; }
+
+  /* 四版遮罩：只作用于舞台内部 */
+  .veil {
+    position: absolute; inset: 0; display: none;
+    align-items: center; justify-content: center;
+    z-index: 5; cursor: pointer;
+  }
+  .stage.masked .veil { display: flex; }
+  .veil .seal {
+    display: grid; justify-items: center; gap: 10px;
+    padding: 18px 22px; text-align: center;
+  }
+  .veil .seal .stamp {
+    width: 54px; height: 54px; border: 3px solid currentColor; border-radius: 4px;
+    display: grid; place-items: center; font-family: var(--serif);
+    font-size: 19px; font-weight: 700; letter-spacing: .05em; line-height: 1.05;
+  }
+  .veil .seal .tip { font-family: var(--mono); font-size: 11px; letter-spacing: .08em; }
+
+  /* 雾幕 */
+  .plan-frost .veil {
+    background: rgba(232,230,225,.84);
+    -webkit-backdrop-filter: blur(16px) saturate(.45);
+    backdrop-filter: blur(16px) saturate(.45);
+    color: #4a4f57;
+  }
+  /* 墨幕 */
+  .plan-veil .veil { background: rgba(14,17,22,.99); color: var(--cinnabar); }
+  /* 暗化 */
+  .plan-dim .veil {
+    background: rgba(14,17,22,.42);
+    -webkit-backdrop-filter: brightness(.55) saturate(.35) blur(2px);
+    backdrop-filter: brightness(.55) saturate(.35) blur(2px);
+    color: #f0eee9;
+  }
+
+  /* 骨架：把隐私文本换成灰条，DOM 仍在 */
+  .stage.masked.plan-skeleton [data-private] { color: transparent !important; position: relative; }
+  .stage.masked.plan-skeleton [data-private]::after {
+    content: ""; position: absolute; left: 0; top: 50%; transform: translateY(-50%);
+    height: 9px; width: var(--w, 70%); border-radius: 3px; background: #c7c9cc;
+  }
+  .stage.masked.plan-skeleton .task .bar,
+  .stage.masked.plan-skeleton .chip { background: #c7c9cc !important; color: transparent; }
+  .stage.masked.plan-skeleton .veil { display: none; }
+
+  /* 说明栏 */
+  .note {
+    border: 1px solid var(--line); border-radius: 8px;
+    padding: 16px; background: var(--ink-2); align-self: start;
+  }
+  .note h3 { margin: 0 0 4px; font-family: var(--serif); font-size: 17px; letter-spacing: .06em; }
+  .note .en { font-family: var(--mono); font-size: 10px; color: var(--cinnabar); letter-spacing: .1em; }
+  .note dl { margin: 16px 0 0; display: grid; gap: 14px; }
+  .note dt { font-family: var(--mono); font-size: 10px; color: var(--slate); letter-spacing: .1em; }
+  .note dd { margin: 4px 0 0; font-size: 12px; line-height: 1.75; color: #d5d8dc; }
+  .level { display: inline-flex; gap: 3px; }
+  .level i { width: 13px; height: 5px; border-radius: 2px; background: #333b45; }
+  .level i.on { background: var(--cinnabar); }
+  .note .foot { margin-top: 18px; padding-top: 13px; border-top: 1px solid var(--line); font-size: 11px; color: var(--slate); line-height: 1.7; }
+
+  @media (max-width: 1000px) {
+    .layout { grid-template-columns: 1fr; }
+    .plans { grid-template-columns: repeat(2, 1fr); }
+    .cols { grid-template-columns: 1fr; }
+  }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+</style>
+</head>
+<body>
+  <div class="top">
+    <div class="mark">隐</div>
+    <h1>页面脱敏 · 四版样张</h1>
+    <span class="sub">H / h 切换 · 仅样张，不改动应用</span>
+    <div class="top-right">
+      <label class="switch-label">
+        <input id="enabled" type="checkbox" checked />
+        启用脱敏快捷键
+      </label>
+      <span class="keycap">H</span>
+      <span class="status" id="status" role="status" aria-live="polite">未脱敏</span>
+    </div>
+  </div>
+
+  <div class="layout">
+    <div>
+      <p class="rail-title">选择方案</p>
+      <div class="plans" role="group" aria-label="脱敏方案">
+        <button class="plan-btn" data-plan="frost" aria-pressed="true">
+          <span class="dot"></span><span><b>雾幕</b><small>FROSTED</small></span>
+        </button>
+        <button class="plan-btn" data-plan="veil" aria-pressed="false">
+          <span class="dot"></span><span><b>墨幕</b><small>OPAQUE</small></span>
+        </button>
+        <button class="plan-btn" data-plan="skeleton" aria-pressed="false">
+          <span class="dot"></span><span><b>骨架</b><small>SKELETON</small></span>
+        </button>
+        <button class="plan-btn" data-plan="dim" aria-pressed="false">
+          <span class="dot"></span><span><b>暗化</b><small>DIMMED</small></span>
+        </button>
+      </div>
+    </div>
+
+    <div class="stage-wrap">
+      <div class="stage-head">
+        <strong>看板 · 示例数据</strong>
+        <span class="stage-hint">按 H 体验 / 点击遮罩恢复</span>
+      </div>
+      <div class="stage plan-frost" id="stage">
+        <div class="board-head">
+          <h2 data-private style="--w:58%">华东区域割接</h2>
+          <div class="chips">
+            <span class="chip" data-private style="--w:90%">版本任务</span>
+            <span class="chip" data-private style="--w:90%">今日关注</span>
+          </div>
+        </div>
+        <div class="cols">
+          <div>
+            <div class="col-title" data-private style="--w:65%">待验收</div>
+            <div class="task"><div class="t" data-private style="--w:88%">SBC 授权采购</div><div class="m" data-private style="--w:70%">PM-2026-005 · 11 项</div><div class="bar"></div></div>
+            <div class="task blue"><div class="t" data-private style="--w:76%">网关固件升级</div><div class="m" data-private style="--w:64%">P1 · 09-18</div><div class="bar"></div></div>
+          </div>
+          <div>
+            <div class="col-title" data-private style="--w:60%">进行中</div>
+            <div class="task"><div class="t" data-private style="--w:92%">云端环境续费跟进</div><div class="m" data-private style="--w:72%">大饭店 · 5 项</div><div class="bar"></div></div>
+            <div class="task green"><div class="t" data-private style="--w:80%">中继异常排查</div><div class="m" data-private style="--w:68%">P0 · 已完成 3 天</div><div class="bar"></div></div>
+          </div>
+          <div>
+            <div class="col-title" data-private style="--w:70%">规划中</div>
+            <div class="task blue"><div class="t" data-private style="--w:84%">话机批量部署</div><div class="m" data-private style="--w:74%">40 台 · 待排期</div><div class="bar"></div></div>
+          </div>
+        </div>
+        <div class="veil" id="veil" title="点击恢复">
+          <div class="seal">
+            <div class="stamp">脱敏</div>
+            <div class="tip">已脱敏 · 按 H 恢复</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <aside class="note" aria-live="polite">
+      <p class="rail-title note-title">方案说明</p>
+      <h3 id="noteName">雾幕</h3>
+      <div class="en" id="noteEn">FROSTED GLASS</div>
+      <dl>
+        <div><dt>防窥强度</dt><dd><span class="level" id="noteLevel"></span></dd></div>
+        <div><dt>观感</dt><dd id="noteLook"></dd></div>
+        <div><dt>代价</dt><dd id="noteCost"></dd></div>
+        <div><dt>适用</dt><dd id="noteUse"></dd></div>
+      </dl>
+      <div class="foot" id="noteFoot"></div>
+    </aside>
+  </div>
+
+<script>
+  const plans = {
+    frost: {
+      name: '雾幕', en: 'FROSTED GLASS', level: 3,
+      look: '宣纸白半透层 + 强模糊降饱和，布局轮廓仍在，文字完全不可读。',
+      cost: '模糊是渲染层效果，截图和拍照都拿不到清晰文字；DOM 文本仍可被开发者工具读取。',
+      use: '日常防肩窥。你还能凭肌肉记忆点按，不必盲操作。',
+      foot: '推荐作为默认档。中央朱砂印章只报状态，不泄露任何内容。'
+    },
+    veil: {
+      name: '墨幕', en: 'OPAQUE VEIL', level: 4,
+      look: '深墨色几乎全不透明覆盖，中央一枚朱砂「脱敏」方印。',
+      cost: '自己也完全看不到内容，须再按 H 恢复；误触成本最高。',
+      use: '临时离开工位、有人走到身后，需要绝对遮挡时。',
+      foot: '安全性最高。建议与雾幕并列为「脱敏强度」两档，由用户现场切换。'
+    },
+    skeleton: {
+      name: '骨架', en: 'SKELETON SCRUB', level: 2,
+      look: '保留版式与色块，所有文字替换为等宽灰条，像加载骨架屏。',
+      cost: '实现要遍历隐私节点或给组件写脱敏态；DOM 中原文仍在，不满足高安全要求。',
+      use: '投屏演示、录屏，需要展示"系统在运行"但不暴露数据。',
+      foot: '最有设计感，但成本最高。若不是演示场景，不建议作为默认。'
+    },
+    dim: {
+      name: '暗化', en: 'DIMMED', level: 1,
+      look: '整体压暗、去饱和并轻微模糊，文字隐约可辨。',
+      cost: '旁观者凑近仍可能读到内容，不能称为安全脱敏。',
+      use: '旁边有人但你自己还需继续工作时的轻度遮挡。',
+      foot: '只适合作为"弱遮挡"档，不建议单独承担防偷窥职责。'
+    }
+  };
+  const stage = document.getElementById('stage');
+  const statusEl = document.getElementById('status');
+  const enabled = document.getElementById('enabled');
+  let current = 'frost';
+
+  function renderNote() {
+    const p = plans[current];
+    document.getElementById('noteName').textContent = p.name;
+    document.getElementById('noteEn').textContent = p.en;
+    document.getElementById('noteLevel').innerHTML =
+      Array.from({length: 4}, (_, i) => `<i class="${i < p.level ? 'on' : ''}"></i>`).join('');
+    document.getElementById('noteLook').textContent = p.look;
+    document.getElementById('noteCost').textContent = p.cost;
+    document.getElementById('noteUse').textContent = p.use;
+    document.getElementById('noteFoot').textContent = p.foot;
+  }
+  function setMask(on) {
+    stage.classList.toggle('masked', on);
+    statusEl.classList.toggle('on', on);
+    statusEl.textContent = on ? '已脱敏' : '未脱敏';
+  }
+  document.querySelectorAll('.plan-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      current = btn.dataset.plan;
+      document.querySelectorAll('.plan-btn').forEach(b =>
+        b.setAttribute('aria-pressed', String(b === btn)));
+      stage.className = 'stage plan-' + current + (stage.classList.contains('masked') ? ' masked' : '');
+      renderNote();
+    });
+  });
+  document.getElementById('veil').addEventListener('click', () => setMask(false));
+  document.addEventListener('keydown', e => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const t = e.target;
+    if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+    if (String(e.key).toLowerCase() !== 'h') return;
+    if (!enabled.checked) return;
+    e.preventDefault();
+    setMask(!stage.classList.contains('masked'));
+  });
+  renderNote();
+</script>
+</body>
+</html>

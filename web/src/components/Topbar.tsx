@@ -5,6 +5,7 @@ import {
   AppstoreOutlined,
   CodeOutlined,
   ColumnWidthOutlined,
+  DashboardOutlined,
   EditOutlined,
   FilePdfOutlined,
   FileExcelOutlined,
@@ -109,6 +110,8 @@ export default function Topbar({
   );
   const setSidebarMode = useStore((state) => state.setSidebarMode);
   const showOverview = useStore((state) => state.showOverview);
+  const showOverviewKpis = useStore((state) => state.appearance.showOverviewKpis !== false);
+  const setAppearance = useStore((state) => state.setAppearance);
   const { message } = AntApp.useApp();
 
   // 页面按钮按项目里的 pageOrder 排列，与项目详情保持一致。
@@ -186,6 +189,16 @@ export default function Topbar({
         </span>
       ),
     },
+    {
+      key: 'toggle-overview-kpis',
+      icon: <DashboardOutlined />,
+      label: (
+        <span className="menu-item-row">
+          <span>{showOverviewKpis ? '隐藏总览指标卡' : '显示总览指标卡'}</span>
+          <kbd className="menu-kbd">f</kbd>
+        </span>
+      ),
+    },
     { type: 'divider' },
     {
       key: 'new-task',
@@ -231,6 +244,10 @@ export default function Topbar({
   const handleMoreClick: MenuProps['onClick'] = ({ key }) => {
     if (key === 'show-overview') {
       showOverview();
+      return;
+    }
+    if (key === 'toggle-overview-kpis') {
+      setAppearance({ showOverviewKpis: !showOverviewKpis });
       return;
     }
     if (!project) return;

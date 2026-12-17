@@ -9,6 +9,7 @@ import { Alert, Button, Drawer, Skeleton } from 'antd';
 import { findTask, isLockedProjectStatus, type AppSettings } from '@wbs/shared';
 import { SIDEBAR_DEFAULT_WIDTH, useStore } from './store';
 import { groupBySection } from './lib/filters';
+import { DEFAULT_PRIVACY_MODE } from './lib/settings';
 import Sidebar from './components/Sidebar';
 import Topbar from './components/Topbar';
 import ProjectView from './components/ProjectView';
@@ -20,6 +21,7 @@ import NewFolderModal from './components/NewFolderModal';
 import ProjectEditModal from './components/ProjectEditModal';
 import ProjectDetailModal from './components/ProjectDetailModal';
 import SettingsModal from './components/SettingsModal';
+import PrivacyVeil from './components/PrivacyVeil';
 import { Onboarding } from './components/EmptyStates';
 
 function LoadingState() {
@@ -52,6 +54,11 @@ export default function App() {
   const sidebarPosition = useStore((state) => state.appearance.sidebarPosition ?? 'left');
   const sidebarOnRight = sidebarPosition === 'right';
   const brand = useStore((state) => state.brand);
+  const privacyEnabled = useStore((state) => state.appearance.privacyEnabled === true);
+  const privacyMode = useStore((state) => state.appearance.privacyMode ?? DEFAULT_PRIVACY_MODE);
+  const privacyTimerEnabled = useStore((state) => state.appearance.privacyTimerEnabled === true);
+  const privacyIdleMinutes = useStore((state) => state.appearance.privacyIdleMinutes ?? 5);
+  const [privacyActive, setPrivacyActive] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
   // Auto-hide mode: the sidebar leaves the layout and only slides in while the
   // pointer sits on the left edge (or on the panel itself).
@@ -213,11 +220,41 @@ export default function App() {
         return;
       }
 
+      // h / H 页面脱敏；脱敏态的任意键会在捕获阶段被拦截并解除，不会走到这里。
+      if (
+        privacyEnabled &&
+        event.key.toLowerCase() === 'h' &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey &&
+        !inTextField
+      ) {
+        event.preventDefault();
+        setPrivacyActive(true);
+        return;
+      }
+
+      // f / F 显示或隐藏总览指标卡，仅项目总览页响应，与设置页开关联动（写入 appearance 持久化）。
+      if (
+        state.page === 'overview' &&
+        event.key.toLowerCase() === 'f' &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey &&
+        !inTextField
+      ) {
+        event.preventDefault();
+        state.setAppearance({
+          showOverviewKpis: state.appearance.showOverviewKpis === false,
+        });
+        return;
+      }
+
       if (inTextField) {
         return;
       }
 
-      if (event.key === '/') {
+      if (event.key === '/' && !state.drawerTaskId) {
         event.preventDefault();
         document.getElementById('task-search')?.focus();
       }
@@ -249,7 +286,54 @@ export default function App() {
 
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, []);
+  }, [privacyEnabled]);
+
+  // 关闭脱敏功能时立刻恢复页面。
+  useEffect(() => {
+    if (!privacyEnabled) setPrivacyActive(false);
+  }, [privacyEnabled]);
+
+  // 脱敏态下任意键或任意点击解除；捕获阶段拦截，避免解除的同时误触按钮或卡片。
+  useEffect(() => {
+    if (!privacyActive) return;
+    const clear = (event: Event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      setPrivacyActive(false);
+    };
+    const onKey = (event: KeyboardEvent) => clear(event);
+    const onPointer = (event: PointerEvent) => clear(event);
+    window.addEventListener('keydown', onKey, true);
+    window.addEventListener('pointerdown', onPointer, true);
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('pointerdown', onPointer, true);
+    };
+  }, [privacyActive]);
+
+  // 闲置计时：有键鼠活动就重新计时，到点自动脱敏。
+  useEffect(() => {
+    if (!privacyEnabled || !privacyTimerEnabled || privacyActive) return;
+    const delay = privacyIdleMinutes * 60_000;
+    let timer = window.setTimeout(() => setPrivacyActive(true), delay);
+    const reset = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => setPrivacyActive(true), delay);
+    };
+    const events: Array<keyof WindowEventMap> = [
+      'keydown',
+      'pointerdown',
+      'mousemove',
+      'wheel',
+      'touchstart',
+      'scroll',
+    ];
+    for (const name of events) window.addEventListener(name, reset, { passive: true });
+    return () => {
+      window.clearTimeout(timer);
+      for (const name of events) window.removeEventListener(name, reset);
+    };
+  }, [privacyEnabled, privacyTimerEnabled, privacyIdleMinutes, privacyActive]);
 
   const retry = () => {
     const state = useStore.getState();
@@ -363,6 +447,7 @@ export default function App() {
       <ProjectEditModal />
       <ProjectDetailModal />
       <SettingsModal />
+      <PrivacyVeil active={privacyActive} mode={privacyMode} />
     </div>
   );
 }

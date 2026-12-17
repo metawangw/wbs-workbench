@@ -931,7 +931,11 @@ export const useStore = create<AppState>((set, get) => ({
   openFocusTask: (projectId, taskId) => {
     void get()
       .selectProject(projectId)
-      .then(() => get().openTask(taskId))
+      .then(() => {
+        // 从今日关注进入任务详情时，底层页面统一落到列表视图。
+        get().setView('list');
+        get().openTask(taskId);
+      })
       .catch(() => {
         /* selectProject already surfaces load errors */
       });

@@ -40,6 +40,9 @@ import {
   DEFAULT_HIGHLIGHT_LINE_STYLE,
   DEFAULT_HIGHLIGHT_LINE_WIDTH,
   DEFAULT_HIGHLIGHT_SHAPE,
+  DEFAULT_PRIVACY_IDLE_MINUTES,
+  DEFAULT_PRIVACY_MODE,
+  PRIVACY_IDLE_MINUTES,
   FOCUS_CARD_WIDTH_MAX,
   HIGHLIGHT_LINE_WIDTH_MAX,
   HIGHLIGHT_LINE_WIDTH_MIN,
@@ -64,6 +67,7 @@ import {
   type ListProgressAlign,
   type ListProgressDetail,
   type PageStyle,
+  type PrivacyMode,
   type ProjectStatusDef,
   type SidebarPosition,
 } from '../lib/settings';
@@ -79,7 +83,7 @@ const SECTIONS: Array<{
   {
     key: 'general',
     label: '常规',
-    keywords: '目录 数据源 路径 构建',
+    keywords: '目录 数据源 路径 构建 脱敏 隐私 防窥 快捷键 H 计时器 自动 雾幕 暗化',
     icon: <AppstoreOutlined />,
   },
   {
@@ -646,6 +650,55 @@ export default function SettingsModal() {
                 </div>
               </SectionCard>
 
+              <SectionCard title="页面脱敏">
+                <SettingRow
+                  title="启用页面脱敏"
+                  desc="启用后按 H / h 立即脱敏；脱敏时点击页面任意位置或按任意键解除"
+                >
+                  <Switch
+                    checked={appearance.privacyEnabled === true}
+                    onChange={(privacyEnabled) => setAppearance({ privacyEnabled })}
+                  />
+                </SettingRow>
+                <SettingRow
+                  title="脱敏方式"
+                  desc="雾幕强模糊；暗化压暗并去饱和"
+                >
+                  <Select<PrivacyMode>
+                    disabled={!appearance.privacyEnabled}
+                    value={appearance.privacyMode ?? DEFAULT_PRIVACY_MODE}
+                    onChange={(privacyMode) => setAppearance({ privacyMode })}
+                    options={[
+                      { value: 'frost', label: '雾幕' },
+                      { value: 'dim', label: '暗化' },
+                    ]}
+                    style={{ width: 148 }}
+                  />
+                </SettingRow>
+                <SettingRow
+                  title="自动脱敏计时器"
+                  desc="无操作达到设定时间后自动脱敏，可随时关闭"
+                >
+                  <Switch
+                    disabled={!appearance.privacyEnabled}
+                    checked={appearance.privacyTimerEnabled === true}
+                    onChange={(privacyTimerEnabled) => setAppearance({ privacyTimerEnabled })}
+                  />
+                </SettingRow>
+                <SettingRow title="无操作时长" desc="鼠标或键盘活动会重新计时">
+                  <Select<number>
+                    disabled={!appearance.privacyEnabled || !appearance.privacyTimerEnabled}
+                    value={appearance.privacyIdleMinutes ?? DEFAULT_PRIVACY_IDLE_MINUTES}
+                    onChange={(privacyIdleMinutes) => setAppearance({ privacyIdleMinutes })}
+                    options={PRIVACY_IDLE_MINUTES.map((minutes) => ({
+                      value: minutes,
+                      label: `${minutes} 分钟`,
+                    }))}
+                    style={{ width: 148 }}
+                  />
+                </SettingRow>
+              </SectionCard>
+
               <SectionCard title="关于">
                 <SettingRow title="数据源">
                   <span className="ob-value">本地 Markdown · 无数据库</span>
@@ -713,7 +766,7 @@ export default function SettingsModal() {
                 </SettingRow>
                 <SettingRow
                   title="显示总览指标卡"
-                  desc="关闭后项目总览顶部不再显示项目、任务、未完成、超时四个统计"
+                  desc="关闭后项目总览顶部不再显示项目、任务、未完成、超时四个统计；快捷键 f / F 可切换"
                 >
                   <Switch
                     checked={appearance.showOverviewKpis !== false}
