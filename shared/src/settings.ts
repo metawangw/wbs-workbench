@@ -147,11 +147,19 @@ export interface ProjectStatusDef {
   icon?: ProjectStatusIconKey;
 }
 
+/** 侧边栏保险箱（加密 Markdown 资料库）的开关与目录设置。 */
+export interface VaultSettings {
+  enabled: boolean;
+  /** 保险箱目录（绝对路径）；空字符串表示使用默认目录 <数据目录>/保险箱。 */
+  dir: string;
+}
+
 export interface AppSettings {
   appearance: AppearanceSettings;
   brand: BrandSettings;
   /** User-defined project statuses (name + colour + order). */
   statuses: ProjectStatusDef[];
+  vault: VaultSettings;
 }
 
 export const BRAND_ACCENT = '#2563eb';
@@ -259,11 +267,26 @@ export const DEFAULT_BRAND: BrandSettings = {
   iconRadius: 7,
 };
 
+export const DEFAULT_VAULT: VaultSettings = {
+  enabled: false,
+  dir: '',
+};
+
 export const DEFAULT_SETTINGS: AppSettings = {
   appearance: { ...DEFAULT_APPEARANCE },
   brand: { ...DEFAULT_BRAND },
   statuses: DEFAULT_PROJECT_STATUSES.map((status) => ({ ...status })),
+  vault: { ...DEFAULT_VAULT },
 };
+
+export function normalizeVaultSettings(value: unknown): VaultSettings {
+  const raw = value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
+  const dir = typeof raw.dir === 'string' ? raw.dir.trim() : '';
+  return {
+    enabled: raw.enabled === true,
+    dir: dir && /^([a-zA-Z]:[\\/]|\/)/.test(dir) ? dir : '',
+  };
+}
 
 /** 把旧默认色一次性迁到新默认色（只认完全相等的旧值）。 */
 function migrateLegacyColor(value: string, legacy: string, next: string): string {
@@ -456,6 +479,7 @@ export function normalizeSettings(value: unknown): AppSettings {
     appearance: normalizeAppearance(raw.appearance),
     brand: normalizeBrand(raw.brand),
     statuses: normalizeProjectStatuses(raw.statuses),
+    vault: normalizeVaultSettings(raw.vault),
   };
 }
 

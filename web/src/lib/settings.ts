@@ -20,6 +20,7 @@ import {
   DEFAULT_P2_COLOR,
   DEFAULT_PROJECT_STATUSES,
   DEFAULT_SETTINGS,
+  DEFAULT_VAULT,
   DEFAULT_TITLE_COLOR,
   DEFAULT_VERSION_COLOR,
   DEFAULT_FOCUS_CARD_WIDTH,
@@ -47,6 +48,7 @@ import {
   normalizeBrand,
   normalizeProjectStatuses,
   normalizeSettings,
+  normalizeVaultSettings,
   projectStatusColor,
   projectStatusIcon,
   type AppearanceSettings,
@@ -62,6 +64,7 @@ import {
   type ProjectStatusDef,
   type ProjectStatusIconKey,
   type SidebarPosition,
+  type VaultSettings,
 } from '@wbs/shared';
 
 export {
@@ -77,6 +80,7 @@ export {
   DEFAULT_P2_COLOR,
   DEFAULT_PROJECT_STATUSES,
   DEFAULT_SETTINGS,
+  DEFAULT_VAULT,
   DEFAULT_TITLE_COLOR,
   DEFAULT_VERSION_COLOR,
   DEFAULT_FOCUS_CARD_WIDTH,
@@ -104,6 +108,7 @@ export {
   normalizeBrand,
   normalizeProjectStatuses,
   normalizeSettings,
+  normalizeVaultSettings,
   projectStatusColor,
   projectStatusIcon,
   type AppearanceSettings,
@@ -119,6 +124,7 @@ export {
   type ProjectStatusDef,
   type ProjectStatusIconKey,
   type SidebarPosition,
+  type VaultSettings,
 };
 
 export interface PresetColor {

@@ -15,6 +15,7 @@ import {
   normalizeBrand,
   normalizeProjectStatuses,
   normalizeSettings,
+  normalizeVaultSettings,
   type AppSettings,
 } from '@wbs/shared';
 import { getProject, invalidateAll, listFolders, listProjects } from './store';
@@ -43,6 +44,30 @@ import {
   updateTask,
 } from './repo';
 import { broadcast, sseHandler } from './sse';
+import {
+  VaultError,
+  changePassword,
+  clearVaultSessions,
+  createNote,
+  deleteNote,
+  disableRecovery,
+  enableRecovery,
+  exportSelfContained,
+  getNote,
+  getPublicState,
+  importSelfContained,
+  inspectVaultDir,
+  listNotes,
+  lockVault,
+  migrateVault,
+  regenerateRecovery,
+  renameNote,
+  resetWithRecovery,
+  setupVault,
+  unlockVault,
+  updateNote,
+  vaultExists,
+} from './vault';
 import { restartWatcher, startWatcher, suspendWatcher } from './watch';
 
 const PORT = Number(process.env.PORT ?? 5178);
@@ -192,7 +217,8 @@ app.put('/api/settings', wrap(async (req, res) => {
   const statuses = 'statuses' in body
     ? normalizeProjectStatuses(body.statuses)
     : current.statuses;
-  const next: AppSettings = { appearance, brand, statuses };
+  const vault = 'vault' in body ? normalizeVaultSettings(body.vault) : current.vault;
+  const next: AppSettings = { appearance, brand, statuses, vault };
   await writeConfigFile({ settings: next });
   broadcast({ type: 'settings-changed', settings: next, at: Date.now() });
   res.json(next);
@@ -839,6 +865,279 @@ app.post(
   }),
 );
 
+
+// ---------------------------------------------------------------------------
+// 保险箱（加密 Markdown 资料库）
+// ---------------------------------------------------------------------------
+
+const VAULT_DEFAULT_FOLDER = '保险箱';
+
+function vaultToken(req: Request): string | undefined {
+  const raw = req.header('x-vault-token');
+  return raw && raw.trim() ? raw.trim() : undefined;
+}
+
+async function effectiveVaultDir(): Promise<string> {
+  const settings = await readSettings();
+  if (settings.vault.dir) return path.resolve(settings.vault.dir);
+  return path.join(getDataRoot(), VAULT_DEFAULT_FOLDER);
+}
+
+function validateVaultDirInput(input: unknown): string {
+  if (typeof input !== 'string' || !input.trim()) {
+    throw new HttpError(400, '保险箱目录不能为空');
+  }
+  const dir = input.trim();
+  if (!path.isAbsolute(dir)) throw new HttpError(400, '保险箱目录必须是绝对路径');
+  if (/[\u0000-\u001f]/.test(dir)) throw new HttpError(400, '保险箱目录包含非法字符');
+  return path.resolve(dir);
+}
+
+async function updateVaultSettings(patch: { dir?: string; enabled?: boolean }): Promise<AppSettings> {
+  const current = await readSettings();
+  const next: AppSettings = {
+    ...current,
+    vault: normalizeVaultSettings({ ...current.vault, ...patch, ...(patch.dir === '' ? { dir: '' } : {}) }),
+  };
+  await writeConfigFile({ settings: next });
+  broadcast({ type: 'settings-changed', settings: next, at: Date.now() });
+  return next;
+}
+
+app.get(
+  '/api/vault/state',
+  wrap(async (req, res) => {
+    const dir = await effectiveVaultDir();
+    const settings = await readSettings();
+    const state = await getPublicState(dir, vaultToken(req));
+    const defaultDir = path.join(getDataRoot(), VAULT_DEFAULT_FOLDER);
+    res.json({
+      ...state,
+      enabled: settings.vault.enabled,
+      configuredDir: settings.vault.dir,
+      defaultDir,
+    });
+  }),
+);
+
+app.post(
+  '/api/vault/setup',
+  wrap(async (req, res) => {
+    const dir = await effectiveVaultDir();
+    const result = await setupVault(
+      dir,
+      String(req.body?.password ?? ''),
+      req.body?.enableRecovery === true,
+    );
+    res.json(result);
+  }),
+);
+
+app.post(
+  '/api/vault/unlock',
+  wrap(async (req, res) => {
+    const dir = await effectiveVaultDir();
+    const result = await unlockVault(dir, String(req.body?.password ?? ''), vaultToken(req));
+    res.json(result);
+  }),
+);
+
+app.post(
+  '/api/vault/lock',
+  wrap(async (req, res) => {
+    await lockVault(vaultToken(req));
+    res.json({ ok: true });
+  }),
+);
+
+app.post(
+  '/api/vault/reset',
+  wrap(async (req, res) => {
+    const dir = await effectiveVaultDir();
+    const result = await resetWithRecovery(
+      dir,
+      String(req.body?.recoveryKey ?? ''),
+      String(req.body?.newPassword ?? ''),
+    );
+    res.json(result);
+  }),
+);
+
+app.put(
+  '/api/vault/password',
+  wrap(async (req, res) => {
+    const dir = await effectiveVaultDir();
+    await changePassword(
+      dir,
+      vaultToken(req),
+      String(req.body?.currentPassword ?? ''),
+      String(req.body?.newPassword ?? ''),
+    );
+    res.json({ ok: true });
+  }),
+);
+
+app.post(
+  '/api/vault/recovery/enable',
+  wrap(async (req, res) => {
+    const dir = await effectiveVaultDir();
+    const result = await enableRecovery(dir, vaultToken(req), String(req.body?.password ?? ''));
+    res.json(result);
+  }),
+);
+
+app.post(
+  '/api/vault/recovery/regenerate',
+  wrap(async (req, res) => {
+    const dir = await effectiveVaultDir();
+    const result = await regenerateRecovery(
+      dir,
+      vaultToken(req),
+      String(req.body?.password ?? ''),
+    );
+    res.json(result);
+  }),
+);
+
+app.post(
+  '/api/vault/recovery/disable',
+  wrap(async (req, res) => {
+    const dir = await effectiveVaultDir();
+    await disableRecovery(dir, vaultToken(req), String(req.body?.password ?? ''));
+    res.json({ ok: true });
+  }),
+);
+
+app.get(
+  '/api/vault/notes',
+  wrap(async (_req, res) => {
+    const dir = await effectiveVaultDir();
+    res.json({ notes: await listNotes(dir) });
+  }),
+);
+
+app.get(
+  '/api/vault/notes/:fid',
+  wrap(async (req, res) => {
+    const dir = await effectiveVaultDir();
+    res.json(await getNote(dir, vaultToken(req), req.params.fid));
+  }),
+);
+
+app.post(
+  '/api/vault/notes',
+  wrap(async (req, res) => {
+    const dir = await effectiveVaultDir();
+    const note = await createNote(
+      dir,
+      vaultToken(req),
+      req.body?.title,
+      String(req.body?.content ?? ''),
+    );
+    res.json(note);
+  }),
+);
+
+app.put(
+  '/api/vault/notes/:fid',
+  wrap(async (req, res) => {
+    const dir = await effectiveVaultDir();
+    const result = await updateNote(
+      dir,
+      vaultToken(req),
+      req.params.fid,
+      String(req.body?.content ?? ''),
+    );
+    res.json(result);
+  }),
+);
+
+app.patch(
+  '/api/vault/notes/:fid',
+  wrap(async (req, res) => {
+    const dir = await effectiveVaultDir();
+    const note = await renameNote(dir, vaultToken(req), req.params.fid, req.body?.title);
+    res.json(note);
+  }),
+);
+
+app.delete(
+  '/api/vault/notes/:fid',
+  wrap(async (req, res) => {
+    const dir = await effectiveVaultDir();
+    await deleteNote(dir, vaultToken(req), req.params.fid);
+    res.json({ ok: true });
+  }),
+);
+
+app.post(
+  '/api/vault/notes/:fid/export',
+  wrap(async (req, res) => {
+    const dir = await effectiveVaultDir();
+    res.json(await exportSelfContained(dir, vaultToken(req), req.params.fid));
+  }),
+);
+
+app.post(
+  '/api/vault/import',
+  wrap(async (req, res) => {
+    const dir = await effectiveVaultDir();
+    const note = await importSelfContained(dir, vaultToken(req), {
+      fileName: typeof req.body?.fileName === 'string' ? req.body.fileName : undefined,
+      content: String(req.body?.content ?? ''),
+      secret: String(req.body?.secret ?? ''),
+    });
+    res.json(note);
+  }),
+);
+
+app.get(
+  '/api/vault/dirs/inspect',
+  wrap(async (req, res) => {
+    const target = validateVaultDirInput(req.query.path);
+    await fs.mkdir(target, { recursive: true });
+    res.json({ target, state: await inspectVaultDir(target) });
+  }),
+);
+
+app.post(
+  '/api/vault/dirs/apply',
+  wrap(async (req, res) => {
+    const target = validateVaultDirInput(req.body?.target);
+    const action = String(req.body?.action ?? '');
+    const fromDir = await effectiveVaultDir();
+    if (action === 'load') {
+      if ((await inspectVaultDir(target)) !== 'compatible') {
+        throw new HttpError(400, '目标目录没有兼容的保险箱文件');
+      }
+      if (target !== fromDir) clearVaultSessions();
+      await updateVaultSettings({ dir: target });
+      res.json({ ok: true, state: 'loaded', dir: target });
+      return;
+    }
+    if (action === 'new') {
+      const state = await inspectVaultDir(target);
+      if (state === 'compatible') {
+        throw new HttpError(400, '目标目录已有保险箱，请直接加载');
+      }
+      if (target === fromDir && (await vaultExists(fromDir))) {
+        throw new HttpError(400, '目标目录就是当前保险箱所在目录');
+      }
+      clearVaultSessions();
+      await updateVaultSettings({ dir: target });
+      res.json({ ok: true, state: 'new', dir: target });
+      return;
+    }
+    if (action === 'migrate') {
+      await migrateVault(fromDir, target);
+      await updateVaultSettings({ dir: target });
+      res.json({ ok: true, state: 'migrated', dir: target });
+      return;
+    }
+    throw new HttpError(400, '未知的目录操作');
+  }),
+);
+
 app.get('/api/events', sseHandler);
 
 app.use('/api', (_req, res) => {
@@ -869,6 +1168,13 @@ const errorHandler: ErrorRequestHandler = (error, _req, res, next) => {
 
   if (error instanceof HttpError) {
     res.status(error.status).json({ error: error.message });
+    return;
+  }
+  if (error instanceof VaultError) {
+    res.status(error.status).json({
+      error: error.message,
+      ...(error.status === 401 ? { code: 'vault_locked' } : {}),
+    });
     return;
   }
   if (error instanceof PathError) {
