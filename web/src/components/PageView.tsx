@@ -170,9 +170,6 @@ export default function PageView({ pageKey }: { pageKey: ProjectPageKey }) {
         <div className="page-view-title">
           <FileTextOutlined />
           <span>{label}</span>
-          <span className="page-view-path">
-            {project.path} · {pageKey === 'intro' ? 'description' : `page:${pageKey}`}
-          </span>
         </div>
         <div className="page-view-actions">
           {editing && pageKey === 'milestone' ? (
@@ -257,7 +254,7 @@ export default function PageView({ pageKey }: { pageKey: ProjectPageKey }) {
             <span>
               支持 Markdown
               {pageKey === 'milestone' ? '；![[2.1]] 引用任务' : ''}
-              ；Ctrl + S 保存，内容写入 {project.path}
+              ；Ctrl + S 保存
             </span>
           </div>
         </div>

@@ -1,22 +1,28 @@
 import { useMemo, useState } from 'react';
-import { App as AntApp, Button, Dropdown, Segmented, type MenuProps } from 'antd';
+import { App as AntApp, Button, Dropdown, Input, Modal, Segmented, type MenuProps } from 'antd';
 import {
   AccountBookOutlined,
   AppstoreOutlined,
+  CheckOutlined,
+  CloseOutlined,
   CodeOutlined,
   ColumnWidthOutlined,
   DashboardOutlined,
   EditOutlined,
+  EyeInvisibleOutlined,
+  EyeOutlined,
   FilePdfOutlined,
   FileExcelOutlined,
   FileTextOutlined,
   FlagOutlined,
   FolderAddOutlined,
   FolderOpenOutlined,
+  LockOutlined,
   MenuFoldOutlined,
   MenuOutlined,
   MenuUnfoldOutlined,
   MoreOutlined,
+  PictureOutlined,
   PlusOutlined,
   ProjectOutlined,
   PushpinOutlined,
@@ -37,6 +43,7 @@ import { api } from '../api';
 import { useStore, type SidebarMode, type ViewMode } from '../store';
 import { buildProjectDocument, buildViewDocument } from '../lib/exportDoc';
 import { buildGanttWorkbook } from '../lib/ganttSheet';
+import { buildVaultNoteHtml } from '../lib/vaultExport';
 import { ProjectStatusChip } from './atoms';
 
 /** Hand a generated blob to the browser as a file download. */
@@ -65,6 +72,7 @@ function buildExport() {
     collapsed: state.collapsed,
     listColumns: state.listColumns,
     appearance: state.appearance,
+    brandTitle: state.brand.title,
     statuses: state.statuses,
   });
 }
@@ -112,7 +120,7 @@ export default function Topbar({
   const showOverview = useStore((state) => state.showOverview);
   const showOverviewKpis = useStore((state) => state.appearance.showOverviewKpis !== false);
   const setAppearance = useStore((state) => state.setAppearance);
-  const { message } = AntApp.useApp();
+  const { message, modal } = AntApp.useApp();
 
   // 页面按钮按项目里的 pageOrder 排列，与项目详情保持一致。
   const pageTabs = useMemo(() => {
@@ -125,6 +133,172 @@ export default function Topbar({
   const setProjectPageOrder = useStore((state) => state.setProjectPageOrder);
   const [dragPage, setDragPage] = useState<ProjectPageKey | null>(null);
   const [overPage, setOverPage] = useState<ProjectPageKey | null>(null);
+
+  const vaultNotes = useStore((state) => state.vaultNotes);
+  const vaultActiveNoteId = useStore((state) => state.vaultActiveNoteId);
+  const loadVaultState = useStore((state) => state.loadVaultState);
+  const activeVaultNote =
+    vaultNotes.find((note) => note.id === vaultActiveNoteId) ?? null;
+  const vaultUnlocked = useStore((state) => state.vaultUnlocked);
+  const vaultEnabled = useStore((state) => state.vault.enabled);
+  const enterVault = useStore((state) => state.enterVault);
+  const brandTitle = useStore((state) => state.brand.title);
+  const vaultNoteId = useStore((state) => state.vaultNoteId);
+  const vaultNoteLoading = useStore((state) => state.vaultNoteLoading);
+  const vaultNoteSaving = useStore((state) => state.vaultNoteSaving);
+  const vaultEditing = useStore((state) => state.vaultEditing);
+  const vaultImageFolded = useStore((state) => state.vaultImageFolded);
+  const requestVaultInsertImages = useStore((state) => state.requestVaultInsertImages);
+  const requestVaultToggleImageFold = useStore((state) => state.requestVaultToggleImageFold);
+  const vaultNoteContent = useStore((state) => state.vaultNoteContent);
+  const vaultNoteSaved = useStore((state) => state.vaultNoteSaved);
+  const beginVaultEdit = useStore((state) => state.beginVaultEdit);
+  const cancelVaultEdit = useStore((state) => state.cancelVaultEdit);
+  const saveVaultNote = useStore((state) => state.saveVaultNote);
+  const canEditVaultNote =
+    page === 'vault' &&
+    vaultUnlocked &&
+    !!activeVaultNote &&
+    vaultNoteId === activeVaultNote.id &&
+    !vaultNoteLoading;
+  const vaultDirty = vaultNoteContent !== vaultNoteSaved;
+
+  const requestCancelVaultEdit = () => {
+    if (!vaultDirty) {
+      cancelVaultEdit();
+      return;
+    }
+    modal.confirm({
+      title: '放弃未保存的修改？',
+      content: '取消后，本次编辑的内容不会保存。',
+      okText: '放弃修改',
+      cancelText: '继续编辑',
+      okButtonProps: { danger: true },
+      onOk: () => cancelVaultEdit(),
+    });
+  };
+
+  const submitVaultSave = async () => {
+    try {
+      await saveVaultNote();
+      message.success('已保存');
+    } catch (error) {
+      if ((error as { code?: string }).code === 'vault_locked') {
+        message.warning('保险箱已锁定，请重新输入密码');
+      } else {
+        message.error(error instanceof Error ? error.message : '保存失败');
+      }
+    }
+  };
+
+  const [vaultExporting, setVaultExporting] = useState(false);
+
+  const vaultMoreItems: MenuProps['items'] = [
+    {
+      key: 'vault-open-folder',
+      icon: <FolderOpenOutlined />,
+      label: '打开文件夹目录',
+    },
+    { type: 'divider' },
+    {
+      key: 'vault-export-html',
+      icon: <CodeOutlined />,
+      label: '另存为 HTML',
+      disabled: !canEditVaultNote || vaultExporting,
+    },
+    {
+      key: 'vault-export-pdf',
+      icon: <FilePdfOutlined />,
+      label: '另存为 PDF',
+      disabled: !canEditVaultNote || vaultExporting,
+    },
+  ];
+
+  const handleVaultMoreClick: MenuProps['onClick'] = ({ key }) => {
+    if (key === 'vault-open-folder') {
+      void api
+        .openVaultFolder()
+        .then(() => message.success('已在文件管理器中打开目录'))
+        .catch((error: unknown) =>
+          message.error(error instanceof Error ? error.message : '打开目录失败'),
+        );
+      return;
+    }
+    if (!activeVaultNote || !canEditVaultNote) return;
+    const title = activeVaultNote.title || '保险箱资料';
+    if (key === 'vault-export-html') {
+      setVaultExporting(true);
+      void (async () => {
+        const hide = message.loading('正在生成 HTML…', 0);
+        try {
+          const doc = await buildVaultNoteHtml(title, vaultNoteContent, brandTitle);
+          downloadBlob(
+            new Blob([doc.html], { type: 'text/html;charset=utf-8' }),
+            `${doc.name}.html`,
+          );
+          hide();
+          message.success('已导出为 HTML');
+        } catch (error) {
+          hide();
+          message.error(error instanceof Error ? error.message : 'HTML 导出失败');
+        } finally {
+          setVaultExporting(false);
+        }
+      })();
+      return;
+    }
+    if (key === 'vault-export-pdf') {
+      setVaultExporting(true);
+      void (async () => {
+        const hide = message.loading('正在生成 PDF…', 0);
+        try {
+          const doc = await buildVaultNoteHtml(title, vaultNoteContent, brandTitle);
+          const pdf = await api.exportPdfFromHtml(doc.html, doc.name);
+          downloadBlob(pdf, `${doc.name}.pdf`);
+          hide();
+          message.success('PDF 已导出');
+        } catch (error) {
+          hide();
+          message.error(error instanceof Error ? error.message : 'PDF 导出失败');
+        } finally {
+          setVaultExporting(false);
+        }
+      })();
+    }
+  };
+  const [vaultRenameOpen, setVaultRenameOpen] = useState(false);
+  const [vaultRenameValue, setVaultRenameValue] = useState('');
+  const [vaultRenameBusy, setVaultRenameBusy] = useState(false);
+
+  const openVaultRename = () => {
+    if (!activeVaultNote) return;
+    setVaultRenameValue(activeVaultNote.title);
+    setVaultRenameOpen(true);
+  };
+
+  const submitVaultRename = async () => {
+    if (!activeVaultNote) return;
+    const next = vaultRenameValue.trim();
+    if (!next) {
+      message.warning('请输入资料名称');
+      return;
+    }
+    if (next === activeVaultNote.title) {
+      setVaultRenameOpen(false);
+      return;
+    }
+    setVaultRenameBusy(true);
+    try {
+      await api.vaultRenameNote(activeVaultNote.id, next);
+      await loadVaultState();
+      setVaultRenameOpen(false);
+      message.success('已重命名');
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : '重命名失败');
+    } finally {
+      setVaultRenameBusy(false);
+    }
+  };
 
   /**
    * 顶栏按钮之间拖动排序，与项目详情里拖动板块标题是同一个动作：
@@ -145,6 +319,7 @@ export default function Topbar({
   };
 
   const isOverview = page === 'overview';
+  const isVault = page === 'vault';
   const sidebarMode: SidebarMode = sidebarAutoHide
     ? 'autohide'
     : sidebarCollapsed
@@ -199,6 +374,20 @@ export default function Topbar({
         </span>
       ),
     },
+    ...(vaultEnabled
+      ? ([
+          {
+            key: 'enter-vault',
+            icon: <LockOutlined />,
+            label: (
+              <span className="menu-item-row">
+                <span>进入保险箱</span>
+                <kbd className="menu-kbd">v</kbd>
+              </span>
+            ),
+          },
+        ] satisfies NonNullable<MenuProps['items']>)
+      : []),
     { type: 'divider' },
     {
       key: 'new-task',
@@ -250,6 +439,10 @@ export default function Topbar({
       setAppearance({ showOverviewKpis: !showOverviewKpis });
       return;
     }
+    if (key === 'enter-vault') {
+      enterVault();
+      return;
+    }
     if (!project) return;
     if (locked && ['new-task', 'new-section', 'open-file'].includes(key)) {
       message.info('项目已归档或终止，仅可修改项目信息');
@@ -271,7 +464,7 @@ export default function Topbar({
     if (key === 'export-xlsx') {
       const state = useStore.getState();
       const book = state.project
-        ? buildGanttWorkbook(state.project, state.appearance)
+        ? buildGanttWorkbook(state.project, state.appearance, state.brand.title)
         : null;
       if (!book) {
         message.warning('甘特图还没准备好，请稍后再试');
@@ -288,6 +481,7 @@ export default function Topbar({
         ? buildProjectDocument({
             project: state.project,
             appearance: state.appearance,
+            brandTitle: state.brand.title,
             statuses: state.statuses,
           })
         : null;
@@ -361,7 +555,8 @@ export default function Topbar({
   };
 
   return (
-    <header className="topbar">
+    <>
+      <header className="topbar">
       <div className="topbar-left">
         <Button
           className="mobile-menu"
@@ -391,6 +586,32 @@ export default function Topbar({
           {isOverview ? (
             <div className="topbar-title-row">
               <h1>项目总览</h1>
+            </div>
+          ) : isVault ? (
+            <div className="topbar-title-row">
+              <h1
+                className={activeVaultNote ? 'project-title-click' : undefined}
+                role={activeVaultNote ? 'button' : undefined}
+                tabIndex={activeVaultNote ? 0 : undefined}
+                title={
+                  activeVaultNote
+                    ? `${activeVaultNote.fileName}（点击重命名）`
+                    : undefined
+                }
+                onClick={activeVaultNote ? openVaultRename : undefined}
+                onKeyDown={
+                  activeVaultNote
+                    ? (event) => {
+                        if (event.key === 'Enter' || event.key === ' ') {
+                          event.preventDefault();
+                          openVaultRename();
+                        }
+                      }
+                    : undefined
+                }
+              >
+                {activeVaultNote?.title ?? '保险箱'}
+              </h1>
             </div>
           ) : (
             <div className="topbar-title-row">
@@ -473,7 +694,89 @@ export default function Topbar({
       </div>
 
       <div className="topbar-actions">
-        {isOverview ? (
+        {isVault ? (
+          <>
+            {canEditVaultNote ? (
+              vaultEditing ? (
+                <>
+                  <Button
+                    className="vault-top-action"
+                    size="small"
+                    icon={<PictureOutlined />}
+                    onClick={requestVaultInsertImages}
+                    title="插入图片（随资料一起加密保存）"
+                  >
+                    插入图片
+                  </Button>
+                  <Button
+                    className="vault-top-action"
+                    size="small"
+                    icon={vaultImageFolded ? <EyeOutlined /> : <EyeInvisibleOutlined />}
+                    onClick={requestVaultToggleImageFold}
+                    title={
+                      vaultImageFolded
+                        ? '展开全部图片为完整 Markdown 源码'
+                        : '折叠图片为可点击展开的卡片'
+                    }
+                  >
+                    {vaultImageFolded ? '展开源码' : '折叠图片'}
+                  </Button>
+                  <Button
+                    className="vault-top-action"
+                    size="small"
+                    icon={<CloseOutlined />}
+                    onClick={requestCancelVaultEdit}
+                  >
+                    取消
+                  </Button>
+                  <Button
+                    className="vault-top-action"
+                    type="primary"
+                    size="small"
+                    icon={<CheckOutlined />}
+                    loading={vaultNoteSaving}
+                    disabled={!vaultDirty}
+                    onClick={() => void submitVaultSave()}
+                  >
+                    保存
+                  </Button>
+                </>
+              ) : (
+                <Button
+                  className="vault-top-action"
+                  size="small"
+                  icon={<EditOutlined />}
+                  onClick={beginVaultEdit}
+                >
+                  编辑
+                </Button>
+              )
+            ) : null}
+            <Button
+              className="topbar-icon-btn"
+              type="text"
+              size="small"
+              icon={<ReloadOutlined />}
+              onClick={() => void loadVaultState()}
+              aria-label="刷新保险箱"
+            />
+            {vaultUnlocked ? (
+              <Dropdown
+                menu={{ items: vaultMoreItems, onClick: handleVaultMoreClick }}
+                trigger={['click']}
+                placement="bottomRight"
+              >
+                <Button
+                  className="topbar-icon-btn"
+                  type="text"
+                  size="small"
+                  icon={<MoreOutlined />}
+                  aria-label="更多操作"
+                />
+              </Dropdown>
+            ) : null}
+          </>
+        ) : isOverview ? (
           <Button
             className="topbar-icon-btn"
             type="text"
@@ -600,6 +903,29 @@ export default function Topbar({
           </>
         )}
       </div>
-    </header>
+      </header>
+
+      <Modal
+        open={vaultRenameOpen}
+        title="重命名资料"
+        okText="保存"
+        cancelText="取消"
+        confirmLoading={vaultRenameBusy}
+        onOk={() => void submitVaultRename()}
+        onCancel={() => {
+          if (!vaultRenameBusy) setVaultRenameOpen(false);
+        }}
+        width={400}
+      >
+        <Input
+          autoFocus
+          value={vaultRenameValue}
+          onChange={(event) => setVaultRenameValue(event.target.value)}
+          placeholder="资料名称（即文件名）"
+          maxLength={80}
+          onPressEnter={() => void submitVaultRename()}
+        />
+      </Modal>
+    </>
   );
 }

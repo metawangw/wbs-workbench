@@ -16,6 +16,7 @@ import {
   ArrowUpOutlined,
   BgColorsOutlined,
   CheckOutlined,
+  CloudSyncOutlined,
   DeleteOutlined,
   DownOutlined,
   FolderOpenOutlined,
@@ -26,6 +27,8 @@ import {
 } from '@ant-design/icons';
 import { useStore } from '../store';
 import DirPicker from './DirPicker';
+import ImaSettingsPane from './ImaSettingsPane';
+import VaultSettingsCard from './VaultSettingsCard';
 import { brandGlyphStyle } from './atoms';
 import HighlightMark, {
   HIGHLIGHT_SHAPE_GROUPS,
@@ -72,7 +75,7 @@ import {
   type SidebarPosition,
 } from '../lib/settings';
 
-type Section = 'general' | 'appearance' | 'statuses' | 'brand';
+type Section = 'general' | 'appearance' | 'sync' | 'statuses' | 'brand';
 
 const SECTIONS: Array<{
   key: Section;
@@ -91,6 +94,12 @@ const SECTIONS: Array<{
     label: '外观',
     keywords: '主题 颜色 字号 紧凑 优先级 标记 提示 着重 高亮 票根 暗色 最新进展 靠左 靠右 今日关注 贴纸 宽度 侧边栏 左侧 右侧 停靠 位置 线条 线型 粗细 实线 虚线 点线 无线条 描边 图形 形状 款式 领结 蝴蝶结 中国结 回纹 方胜 如意',
     icon: <BgColorsOutlined />,
+  },
+  {
+    key: 'sync',
+    label: '同步',
+    keywords: 'ima 腾讯 知识库 同步 定时 自动 文件 项目文件 保险箱资料 clientid apikey 凭证 选择 立即同步',
+    icon: <CloudSyncOutlined />,
   },
   {
     key: 'statuses',
@@ -699,6 +708,8 @@ export default function SettingsModal() {
                 </SettingRow>
               </SectionCard>
 
+              <VaultSettingsCard />
+
               <SectionCard title="关于">
                 <SettingRow title="数据源">
                   <span className="ob-value">本地 Markdown · 无数据库</span>
@@ -997,6 +1008,8 @@ export default function SettingsModal() {
               </SectionCard>
             </div>
           ) : null}
+
+          {section === 'sync' ? <ImaSettingsPane /> : null}
 
           {section === 'statuses' ? (
             <div className="settings-pane ob-pane">

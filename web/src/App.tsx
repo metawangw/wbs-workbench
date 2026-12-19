@@ -22,6 +22,7 @@ import ProjectEditModal from './components/ProjectEditModal';
 import ProjectDetailModal from './components/ProjectDetailModal';
 import SettingsModal from './components/SettingsModal';
 import PrivacyVeil from './components/PrivacyVeil';
+import VaultPage from './components/VaultPage';
 import { Onboarding } from './components/EmptyStates';
 
 function LoadingState() {
@@ -173,9 +174,11 @@ export default function App() {
     document.title =
       page === 'overview'
         ? `项目总览 · ${brandTitle}`
-        : project
-          ? `${project.name} · ${brandTitle}`
-          : brandTitle;
+        : page === 'vault'
+          ? `保险箱 · ${brandTitle}`
+          : project
+            ? `${project.name} · ${brandTitle}`
+            : brandTitle;
   }, [page, project?.name, brand.title]);
 
   // One-shot deep link: /?project=…&task=… opens the task drawer.
@@ -254,6 +257,20 @@ export default function App() {
         return;
       }
 
+      // v / V 返回最近打开的保险箱；未解锁时进入解锁页，未启用保险箱时不响应。
+      if (
+        event.key.toLowerCase() === 'v' &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey &&
+        state.page !== 'vault' &&
+        state.vault.enabled
+      ) {
+        event.preventDefault();
+        state.enterVault();
+        return;
+      }
+
       if (event.key === '/' && !state.drawerTaskId) {
         event.preventDefault();
         document.getElementById('task-search')?.focus();
@@ -292,6 +309,13 @@ export default function App() {
   useEffect(() => {
     if (!privacyEnabled) setPrivacyActive(false);
   }, [privacyEnabled]);
+
+  // 进入脱敏状态（手动 h / 闲置计时）时，保险箱解锁会话立即失效。
+  useEffect(() => {
+    if (!privacyActive) return;
+    const state = useStore.getState();
+    if (state.vaultUnlocked) void state.vaultLock();
+  }, [privacyActive]);
 
   // 脱敏态下任意键或任意点击解除；捕获阶段拦截，避免解除的同时误触按钮或卡片。
   useEffect(() => {
@@ -379,7 +403,9 @@ export default function App() {
 
         <div className="content">
           <div className="content-inner">
-            {page === 'overview' ? (
+            {page === 'vault' ? (
+              <VaultPage />
+            ) : page === 'overview' ? (
               loadingProjects && !projects.length ? (
                 <LoadingState />
               ) : error && !projects.length ? (

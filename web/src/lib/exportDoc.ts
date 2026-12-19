@@ -63,6 +63,8 @@ export interface ExportDocInput {
   boardTypes: TaskTypeFilter;
   collapsed: Record<string, boolean>;
   appearance: AppearanceSettings;
+  /** 设置里的品牌主名称，用于导出页脚「导出自 …」。 */
+  brandTitle?: string;
   /** Configurable project statuses, used for the header chip colour. */
   statuses?: ProjectStatusDef[];
   /** Optional columns shown by the list view; defaults to all. */
@@ -677,15 +679,20 @@ const PROJECT_CSS = `
   background:#f9fafb;font-size:.94em}
 .task-ref-static b{color:#175cd3;font-variant-numeric:tabular-nums}
 .md>:first-child{margin-top:0}
-.md h1,.md h2,.md h3,.md h4{margin:12px 0 6px;color:var(--ink);line-height:1.45}
+.md h1,.md h2,.md h3,.md h4,.md h5,.md h6{margin:12px 0 6px;color:var(--ink);line-height:1.45}
 .md h1{font-size:15px}.md h2{font-size:13.5px}.md h3{font-size:12.5px}.md h4{font-size:12px}
+.md h5{font-size:11.5px}.md h6{font-size:11px;color:var(--ink-3)}
 .md p{margin:0 0 7px}
 .md ul,.md ol{margin:0 0 7px;padding-left:20px}
 .md li{margin:2px 0}
+.md hr{border:0;border-top:1px solid var(--line);margin:10px 0}
 .md table{width:100%;border-collapse:collapse;margin:6px 0 10px;table-layout:auto;font-size:11.5px}
 .md th{background:var(--soft);text-align:left;padding:5px 8px;border:1px solid var(--line);
   font-weight:600;color:var(--ink-2);white-space:normal}
 .md td{padding:5px 8px;border:1px solid var(--line-soft);vertical-align:top}
+.md th[align='left'],.md td[align='left']{text-align:left}
+.md th[align='center'],.md td[align='center']{text-align:center}
+.md th[align='right'],.md td[align='right']{text-align:right}
 .md code{font-family:Consolas,"SFMono-Regular",Menlo,monospace;font-size:11px;
   background:var(--line-soft);border-radius:3px;padding:0 4px}
 .md pre{background:var(--soft);border:1px solid var(--line);border-radius:6px;padding:8px 10px;
@@ -723,6 +730,12 @@ export interface ProjectDocumentInput {
   project: ProjectDetail;
   appearance: AppearanceSettings;
   statuses?: ProjectStatusDef[];
+  /** 设置里的品牌主名称，用于导出页脚「导出自 …」。 */
+  brandTitle?: string;
+}
+
+function exportBrandTitle(brandTitle?: string): string {
+  return (brandTitle ?? '').trim() || 'WBS 工作台';
 }
 
 /**
@@ -799,7 +812,7 @@ ${PROJECT_CSS}
 <main>
 ${sections.join('\n')}
 </main>
-<footer class="doc-foot">导出自 WBS 工作台 · 含项目详情全部内容与任务清单全部字段</footer>
+<footer class="doc-foot">导出自 ${esc(exportBrandTitle(input.brandTitle))} · 含项目详情全部内容与任务清单全部字段</footer>
 </body>
 </html>
 `;
@@ -895,7 +908,7 @@ ${DOC_CSS}
 <main>
 ${body}
 </main>
-<footer class="doc-foot">导出自 WBS 工作台 · 内容与当前${kindLabel}页面一致</footer>
+<footer class="doc-foot">导出自 ${esc(exportBrandTitle(input.brandTitle))} · 内容与当前${kindLabel}页面一致</footer>
 </body>
 </html>
 `;

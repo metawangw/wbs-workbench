@@ -204,6 +204,12 @@ export async function listProjects(): Promise<ProjectSummary[]> {
 
   for (const abs of files) {
     try {
+      // 保险箱加密资料虽然也是 .md，但它们不是项目，解析前先跳过。
+      const head = await fs
+        .readFile(abs, 'utf8')
+        .then((text) => text.replace(/^\uFEFF/, '').slice(0, 40))
+        .catch(() => '');
+      if (head.startsWith('-----BEGIN WBS VAULT FILE-----')) continue;
       const doc = await loadDoc(abs);
       projects.push(buildSummary(abs, doc));
     } catch (error) {

@@ -15,6 +15,7 @@ import {
   DEFAULT_IMP_HIGH_COLOR,
   DEFAULT_IMP_LOW_COLOR,
   DEFAULT_IMP_MID_COLOR,
+  DEFAULT_IMA,
   DEFAULT_P0_COLOR,
   DEFAULT_P1_COLOR,
   DEFAULT_P2_COLOR,
@@ -49,6 +50,7 @@ import {
   normalizeProjectStatuses,
   normalizeSettings,
   normalizeVaultSettings,
+  normalizeImaSettings,
   projectStatusColor,
   projectStatusIcon,
   type AppearanceSettings,
@@ -57,6 +59,7 @@ import {
   type FontSize,
   type HighlightLineStyle,
   type HighlightShape,
+  type ImaSettings,
   type ListProgressAlign,
   type ListProgressDetail,
   type PageStyle,
@@ -75,6 +78,7 @@ export {
   DEFAULT_IMP_HIGH_COLOR,
   DEFAULT_IMP_LOW_COLOR,
   DEFAULT_IMP_MID_COLOR,
+  DEFAULT_IMA,
   DEFAULT_P0_COLOR,
   DEFAULT_P1_COLOR,
   DEFAULT_P2_COLOR,
@@ -109,6 +113,7 @@ export {
   normalizeProjectStatuses,
   normalizeSettings,
   normalizeVaultSettings,
+  normalizeImaSettings,
   projectStatusColor,
   projectStatusIcon,
   type AppearanceSettings,
@@ -117,6 +122,7 @@ export {
   type FontSize,
   type HighlightLineStyle,
   type HighlightShape,
+  type ImaSettings,
   type ListProgressAlign,
   type ListProgressDetail,
   type PageStyle,
@@ -173,6 +179,22 @@ export function loadBrand(): BrandSettings {
 
 export function loadStatuses(): ProjectStatusDef[] {
   return readCache().statuses;
+}
+
+export function loadVault(): VaultSettings {
+  return readCache().vault;
+}
+
+export function saveVault(value: VaultSettings): void {
+  writeCache({ ...readCache(), vault: value });
+}
+
+export function loadIma(): ImaSettings {
+  return readCache().ima;
+}
+
+export function saveIma(value: ImaSettings): void {
+  writeCache({ ...readCache(), ima: value });
 }
 
 export function saveAppearance(value: AppearanceSettings): void {

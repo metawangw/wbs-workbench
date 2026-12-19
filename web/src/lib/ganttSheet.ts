@@ -158,6 +158,7 @@ export function buildGanttSheet(
   project: ProjectDetail,
   snap: GanttSnapshot,
   appearance: AppearanceSettings,
+  brandTitle?: string,
 ): XSheet {
   const start = toDay(snap.rangeStart) ?? dayjs().startOf('day');
   const end = toDay(snap.rangeEnd) ?? start;
@@ -209,7 +210,7 @@ export function buildGanttSheet(
   const metaCells: XCell[] = Array.from({ length: LEFT_COLUMNS + totalDays }, () => ({ v: null }));
   metaCells[0] = { v: metaBits, s: { size: 9, color: INK_3, middle: true } };
   metaCells[firstTimeCol] = {
-    v: `今日 ${today.format('YYYY-MM-DD')} · 导出自 WBS 工作台`,
+    v: `今日 ${today.format('YYYY-MM-DD')} · 导出自 ${(brandTitle ?? '').trim() || 'WBS 工作台'}`,
     s: { size: 9, color: INK_4, align: RIGHT, middle: true },
   };
   rows.push({ cells: metaCells, height: 16 });
@@ -492,10 +493,11 @@ export function buildGanttSheet(
 export function buildGanttWorkbook(
   project: ProjectDetail,
   appearance: AppearanceSettings,
+  brandTitle?: string,
 ): { blob: Blob; filename: string } | null {
   const snap = getGanttSnapshot();
   if (!snap) return null;
-  const sheet = buildGanttSheet(project, snap, appearance);
+  const sheet = buildGanttSheet(project, snap, appearance, brandTitle);
   const name = `${project.name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').trim() || 'wbs'}-甘特图`;
   return { blob: buildXlsxBlob(sheet), filename: `${name}.xlsx` };
 }

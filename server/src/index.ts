@@ -13,6 +13,7 @@ import {
   isProjectPageKey,
   normalizeAppearance,
   normalizeBrand,
+  normalizeImaSettings,
   normalizeProjectStatuses,
   normalizeSettings,
   normalizeVaultSettings,
@@ -46,6 +47,7 @@ import {
 import { broadcast, sseHandler } from './sse';
 import {
   VaultError,
+  assertVaultUnlocked,
   changePassword,
   clearVaultSessions,
   createNote,
@@ -62,6 +64,7 @@ import {
   migrateVault,
   regenerateRecovery,
   renameNote,
+  reorderNotes,
   resetWithRecovery,
   setupVault,
   unlockVault,
@@ -69,6 +72,15 @@ import {
   vaultExists,
 } from './vault';
 import { restartWatcher, startWatcher, suspendWatcher } from './watch';
+import {
+  ImaError,
+  executeImaSync,
+  getImaStatus,
+  isImaSyncRunning,
+  listImaFiles,
+  listImaKnowledgeBases,
+  readImaState,
+} from './ima';
 
 const PORT = Number(process.env.PORT ?? 5178);
 const HOST = process.env.HOST ?? '127.0.0.1';
@@ -218,7 +230,11 @@ app.put('/api/settings', wrap(async (req, res) => {
     ? normalizeProjectStatuses(body.statuses)
     : current.statuses;
   const vault = 'vault' in body ? normalizeVaultSettings(body.vault) : current.vault;
-  const next: AppSettings = { appearance, brand, statuses, vault };
+  const ima =
+    'ima' in body
+      ? normalizeImaSettings({ ...current.ima, ...(body.ima as Record<string, unknown>) })
+      : current.ima;
+  const next: AppSettings = { appearance, brand, statuses, vault, ima };
   await writeConfigFile({ settings: next });
   broadcast({ type: 'settings-changed', settings: next, at: Date.now() });
   res.json(next);
@@ -564,7 +580,14 @@ app.get(
 app.get(
   '/api/folders',
   wrap(async (_req, res) => {
-    const known = await listFolders();
+    const vaultDir = await effectiveVaultDir();
+    const rel = path.relative(getDataRoot(), vaultDir);
+    const excluded =
+      rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel.split(path.sep).join('/') : '';
+    const known = (await listFolders()).filter(
+      (folder) =>
+        !excluded || (folder !== excluded && !folder.startsWith(`${excluded}/`)),
+    );
     res.json(orderFolders(known, await readFolderOrder()));
   }),
 );
@@ -1008,11 +1031,33 @@ app.post(
   }),
 );
 
+app.post(
+  '/api/vault/open-folder',
+  wrap(async (req, res) => {
+    const dir = await effectiveVaultDir();
+    await assertVaultUnlocked(dir, vaultToken(req));
+    const stat = await fs.stat(dir).catch(() => null);
+    if (!stat || !stat.isDirectory()) throw new HttpError(404, '保险箱目录不存在');
+
+    await openWithSystem(dir, 'folder');
+    res.json({ ok: true, path: dir });
+  }),
+);
+
 app.get(
   '/api/vault/notes',
   wrap(async (_req, res) => {
     const dir = await effectiveVaultDir();
     res.json({ notes: await listNotes(dir) });
+  }),
+);
+
+app.post(
+  '/api/vault/notes/reorder',
+  wrap(async (req, res) => {
+    const dir = await effectiveVaultDir();
+    const notes = await reorderNotes(dir, vaultToken(req), req.body?.ids);
+    res.json({ notes });
   }),
 );
 
@@ -1138,6 +1183,56 @@ app.post(
   }),
 );
 
+// ---------------------------------------------------------------------------
+// 腾讯 ima 知识库同步
+// ---------------------------------------------------------------------------
+
+app.post(
+  '/api/ima/knowledge-bases',
+  wrap(async (req, res) => {
+    const current = (await readSettings()).ima;
+    const clientId =
+      typeof req.body?.clientId === 'string' && req.body.clientId.trim()
+        ? req.body.clientId
+        : current.clientId;
+    const apiKey =
+      typeof req.body?.apiKey === 'string' && req.body.apiKey.trim()
+        ? req.body.apiKey
+        : current.apiKey;
+    res.json({ items: await listImaKnowledgeBases(clientId, apiKey) });
+  }),
+);
+
+app.get(
+  '/api/ima/files',
+  wrap(async (_req, res) => {
+    const settings = await readSettings();
+    const dir = await effectiveVaultDir();
+    res.json({
+      files: await listImaFiles(settings, dir),
+      status: await getImaStatus(settings),
+    });
+  }),
+);
+
+app.get(
+  '/api/ima/status',
+  wrap(async (_req, res) => {
+    const settings = await readSettings();
+    res.json(await getImaStatus(settings));
+  }),
+);
+
+app.post(
+  '/api/ima/sync',
+  wrap(async (_req, res) => {
+    const settings = await readSettings();
+    const dir = await effectiveVaultDir();
+    const result = await executeImaSync(settings, dir, 'manual');
+    res.json(result);
+  }),
+);
+
 app.get('/api/events', sseHandler);
 
 app.use('/api', (_req, res) => {
@@ -1160,6 +1255,42 @@ if (existsSync(WEB_DIST)) {
   });
 }
 
+let imaScheduleBusy = false;
+
+/** 定时同步检查：启用自动同步且距离上次尝试已超过间隔时执行。 */
+async function tickImaSchedule(): Promise<void> {
+  if (imaScheduleBusy || isImaSyncRunning()) return;
+  const settings = await readSettings();
+  const ima = settings.ima;
+  if (
+    !ima.enabled ||
+    !ima.autoSync ||
+    !ima.clientId ||
+    !ima.apiKey ||
+    !ima.knowledgeBaseId ||
+    !ima.files.length
+  ) {
+    return;
+  }
+  const state = await readImaState();
+  const interval = Math.max(1, ima.intervalMinutes) * 60_000;
+  const last = state.lastAttemptAt ? Date.parse(state.lastAttemptAt) : 0;
+  if (Number.isFinite(last) && last > 0 && Date.now() - last < interval) return;
+  imaScheduleBusy = true;
+  try {
+    const dir = await effectiveVaultDir();
+    const result = await executeImaSync(settings, dir, 'schedule');
+    console.log(
+      `[wbs] ima 定时同步完成：新增 ${result.created}，更新 ${result.updated}，未变化 ${result.unchanged}，失败 ${result.failed}` +
+        (result.locked ? `，未解锁跳过 ${result.locked}` : ''),
+    );
+  } catch (error) {
+    console.warn('[wbs] ima 定时同步失败:', (error as Error).message);
+  } finally {
+    imaScheduleBusy = false;
+  }
+}
+
 const errorHandler: ErrorRequestHandler = (error, _req, res, next) => {
   if (res.headersSent) {
     next(error);
@@ -1175,6 +1306,10 @@ const errorHandler: ErrorRequestHandler = (error, _req, res, next) => {
       error: error.message,
       ...(error.status === 401 ? { code: 'vault_locked' } : {}),
     });
+    return;
+  }
+  if (error instanceof ImaError) {
+    res.status(error.status).json({ error: error.message });
     return;
   }
   if (error instanceof PathError) {
@@ -1258,6 +1393,9 @@ async function main(): Promise<void> {
   });
 
   startWatcher();
+  // ima 定时同步：启动后先检查一次（若已到期），之后每 30 秒检查一次。
+  setTimeout(() => void tickImaSchedule(), 4_000);
+  setInterval(() => void tickImaSchedule(), 30_000);
 }
 
 main().catch((error) => {

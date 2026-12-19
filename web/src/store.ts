@@ -10,23 +10,29 @@ import {
   type ProjectSummary,
   type TaskFields,
 } from '@wbs/shared';
-import { api } from './api';
+import { api, setVaultToken, type VaultNoteSummary } from './api';
 import {
   DEFAULT_APPEARANCE,
   DEFAULT_BRAND,
   cacheSettings,
   loadAppearance,
   loadBrand,
+  loadIma,
   loadStatuses,
+  loadVault,
   saveAppearance,
   saveBrand,
+  saveIma,
   saveStatuses,
+  saveVault,
   normalizeProjectStatuses,
   normalizeSettings,
   type AppearanceSettings,
   type AppSettings,
   type BrandSettings,
+  type ImaSettings,
   type ProjectStatusDef,
+  type VaultSettings,
 } from './lib/settings';
 import {
   DEFAULT_FILTERS,
@@ -44,7 +50,7 @@ import {
 } from './lib/columns';
 
 export type ViewMode = 'board' | 'list' | 'gantt' | ProjectPageKey;
-export type PageMode = 'overview' | 'project';
+export type PageMode = 'overview' | 'project' | 'vault';
 /** How the desktop sidebar occupies space: pinned, manually collapsed or auto-hide. */
 export type SidebarMode = 'pin' | 'collapse' | 'autohide';
 
@@ -98,6 +104,35 @@ interface AppState {
   brand: BrandSettings;
   /** User-defined project statuses (name + colour + order). */
   statuses: ProjectStatusDef[];
+  /** 保险箱开关与目录设置（随设置持久化）。 */
+  vault: VaultSettings;
+  /** 腾讯 ima 知识库同步设置（随设置持久化）。 */
+  ima: ImaSettings;
+  vaultDir: string;
+  vaultDefaultDir: string;
+  vaultInitialized: boolean;
+  vaultUnlocked: boolean;
+  vaultRecoveryEnabled: boolean;
+  vaultNotes: VaultNoteSummary[];
+  vaultActiveNoteId: string | null;
+  /** 最近一次打开过的保险箱资料（持久化；锁定后仍保留，供 v 快捷键返回）。 */
+  vaultLastNoteId: string | null;
+  vaultLoading: boolean;
+  /** 一次性信号：侧边栏点击「新建资料」后让保险箱页面打开新建弹窗（展示后即清除）。 */
+  vaultPendingNew: boolean;
+  /** 当前资料编辑态（顶栏按钮与资料页共用）。 */
+  vaultEditing: boolean;
+  vaultNoteId: string | null;
+  vaultNoteContent: string;
+  vaultNoteSaved: string;
+  vaultNoteLoading: boolean;
+  vaultNoteSaving: boolean;
+  /** 编辑态图片是否折叠为卡片（顶栏「展开源码/折叠图片」按钮共用）。 */
+  vaultImageFolded: boolean;
+  /** 顶栏「插入图片」按钮触发隐藏文件选择框的递增信号。 */
+  vaultInsertImagesTick: number;
+  /** 顶栏「展开源码/折叠图片」按钮触发实际转换的递增信号。 */
+  vaultToggleFoldTick: number;
 
   init: () => Promise<void>;
   refreshProjects: () => Promise<void>;
@@ -168,7 +203,32 @@ interface AppState {
   setAppearance: (patch: Partial<AppearanceSettings>) => void;
   setBrand: (patch: Partial<BrandSettings>) => void;
   setStatuses: (statuses: ProjectStatusDef[]) => void;
+  setVault: (patch: Partial<VaultSettings>) => void;
+  setIma: (patch: Partial<ImaSettings>) => void;
   applyRemoteSettings: (settings: AppSettings) => void;
+  openVaultPage: () => void;
+  openVaultNote: (id: string) => void;
+  /** 非保险箱页面按 v / 菜单「进入保险箱」：未解锁进解锁页，已解锁回最近资料。 */
+  enterVault: () => void;
+  requestNewVaultNote: () => void;
+  clearVaultNewRequest: () => void;
+  loadVaultState: () => Promise<void>;
+  markVaultLocked: () => void;
+  vaultSetup: (password: string, enableRecovery: boolean) => Promise<{ recoveryKey?: string }>;
+  vaultUnlock: (password: string) => Promise<void>;
+  vaultLock: () => Promise<void>;
+  vaultReset: (recoveryKey: string, newPassword: string) => Promise<{ recoveryKey?: string }>;
+  vaultCreateNote: (title: string, content: string) => Promise<VaultNoteSummary>;
+  vaultDeleteNote: (id: string) => Promise<void>;
+  reorderVaultNotes: (ids: string[]) => Promise<void>;
+  loadVaultNote: (id: string | null) => Promise<void>;
+  beginVaultEdit: () => void;
+  setVaultNoteDraft: (text: string) => void;
+  setVaultImageFolded: (folded: boolean) => void;
+  requestVaultInsertImages: () => void;
+  requestVaultToggleImageFold: () => void;
+  cancelVaultEdit: () => void;
+  saveVaultNote: () => Promise<void>;
   openProjectDetail: (id?: string) => void;
   closeProjectDetail: () => void;
   setDataDir: (dataDir: string) => Promise<void>;
@@ -238,6 +298,16 @@ function lockedProjectById(state: AppState, projectId: string): boolean {
 
 let booted = false;
 let projectSeq = 0;
+let vaultNoteSeq = 0;
+
+const VAULT_NOTE_RESET = {
+  vaultEditing: false,
+  vaultNoteId: null,
+  vaultNoteContent: '',
+  vaultNoteSaved: '',
+  vaultNoteLoading: false,
+  vaultNoteSaving: false,
+} as const;
 
 const VIEW_MODES: ViewMode[] = ['board', 'list', 'gantt', ...PROJECT_PAGE_KEYS];
 
@@ -325,11 +395,50 @@ function syncPageUrl(projectId: string | null, page: PageMode): void {
       url.searchParams.delete('project');
       url.searchParams.delete('task');
       if (page === 'overview') url.searchParams.set('page', 'overview');
+      else if (page === 'vault') url.searchParams.set('page', 'vault');
       else url.searchParams.delete('page');
     }
     window.history.replaceState(null, '', url);
   } catch {
     /* ignore */
+  }
+}
+
+const VAULT_TOKEN_KEY = 'wbs.vault.token';
+const VAULT_LAST_NOTE_KEY = 'wbs.vault.lastNote';
+
+function readVaultToken(): string {
+  try {
+    return window.sessionStorage.getItem(VAULT_TOKEN_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function writeVaultToken(token: string | null): void {
+  try {
+    if (token) window.sessionStorage.setItem(VAULT_TOKEN_KEY, token);
+    else window.sessionStorage.removeItem(VAULT_TOKEN_KEY);
+  } catch {
+    /* sessionStorage 不可用时仅保留内存令牌 */
+  }
+  setVaultToken(token);
+}
+
+function readLastVaultNoteId(): string | null {
+  try {
+    return window.localStorage.getItem(VAULT_LAST_NOTE_KEY) || null;
+  } catch {
+    return null;
+  }
+}
+
+function writeLastVaultNoteId(id: string | null): void {
+  try {
+    if (id) window.localStorage.setItem(VAULT_LAST_NOTE_KEY, id);
+    else window.localStorage.removeItem(VAULT_LAST_NOTE_KEY);
+  } catch {
+    /* localStorage 不可用时仅保留内存记录 */
   }
 }
 
@@ -369,11 +478,28 @@ export const useStore = create<AppState>((set, get) => ({
   appearance: loadAppearance(),
   brand: loadBrand(),
   statuses: loadStatuses(),
+  vault: loadVault(),
+  ima: loadIma(),
+  vaultDir: '',
+  vaultDefaultDir: '',
+  vaultInitialized: false,
+  vaultUnlocked: false,
+  vaultRecoveryEnabled: false,
+  vaultNotes: [],
+  vaultActiveNoteId: null,
+  vaultLastNoteId: readLastVaultNoteId(),
+  vaultLoading: false,
+  vaultPendingNew: false,
+  vaultImageFolded: true,
+  vaultInsertImagesTick: 0,
+  vaultToggleFoldTick: 0,
+  ...VAULT_NOTE_RESET,
 
   init: async () => {
     if (booted) return;
     booted = true;
     set({ loadingProjects: true, error: null });
+    setVaultToken(readVaultToken());
 
     try {
       const [projects, folders, config] = await Promise.all([
@@ -398,8 +524,12 @@ export const useStore = create<AppState>((set, get) => ({
           appearance: serverSettings.appearance,
           brand: serverSettings.brand,
           statuses: serverSettings.statuses,
+          vault: serverSettings.vault,
+          ima: serverSettings.ima,
         });
       }
+
+      void get().loadVaultState();
 
       const params = new URLSearchParams(window.location.search);
       const requestedProject = params.get('project');
@@ -407,7 +537,15 @@ export const useStore = create<AppState>((set, get) => ({
       const projectExists =
         requestedProject && projects.some((project) => project.id === requestedProject);
 
-      if (projectExists && requestedPage !== 'overview') {
+      if (requestedPage === 'vault') {
+        projectSeq++;
+        set({
+          page: 'vault',
+          activeId: null,
+          project: null,
+          loadingProject: false,
+        });
+      } else if (projectExists && requestedPage !== 'overview') {
         await get().selectProject(requestedProject!);
       } else {
         projectSeq++;
@@ -588,6 +726,260 @@ export const useStore = create<AppState>((set, get) => ({
       createDraft: { open: false, parentId: null },
       error: null,
     });
+  },
+
+  openVaultPage: () => {
+    projectSeq++;
+    syncPageUrl(null, 'vault');
+    set({
+      page: 'vault',
+      activeId: null,
+      project: null,
+      loadingProject: false,
+      drawerTaskId: null,
+      projectEditOpen: false,
+      sectionModalOpen: false,
+      createDraft: { open: false, parentId: null },
+      vaultPendingNew: false,
+      error: null,
+    });
+    void get().loadVaultState();
+  },
+
+  openVaultNote: (id) => {
+    projectSeq++;
+    syncPageUrl(null, 'vault');
+    writeLastVaultNoteId(id);
+    set({
+      page: 'vault',
+      activeId: null,
+      project: null,
+      loadingProject: false,
+      drawerTaskId: null,
+      vaultActiveNoteId: id,
+      vaultLastNoteId: id,
+      vaultPendingNew: false,
+      error: null,
+    });
+    void get().loadVaultState();
+  },
+
+  enterVault: () => {
+    const state = get();
+    if (!state.vault.enabled) return;
+    if (!state.vaultUnlocked) {
+      state.openVaultPage();
+      return;
+    }
+    const exists = (id: string | null): id is string =>
+      !!id && state.vaultNotes.some((note) => note.id === id);
+    const target = exists(state.vaultLastNoteId)
+      ? state.vaultLastNoteId
+      : exists(state.vaultActiveNoteId)
+        ? state.vaultActiveNoteId
+        : state.vaultNotes[0]?.id ?? null;
+    if (target) state.openVaultNote(target);
+    else state.openVaultPage();
+  },
+
+  requestNewVaultNote: () => {
+    set({ vaultPendingNew: true });
+  },
+
+  clearVaultNewRequest: () => {
+    set({ vaultPendingNew: false });
+  },
+
+  markVaultLocked: () => {
+    vaultNoteSeq++;
+    writeVaultToken(null);
+    set({
+      vaultUnlocked: false,
+      vaultActiveNoteId: null,
+      vaultPendingNew: false,
+      ...VAULT_NOTE_RESET,
+    });
+  },
+
+  loadVaultState: async () => {
+    set({ vaultLoading: true });
+    try {
+      const state = await api.vaultState();
+      const hadToken = readVaultToken();
+      if (!state.unlocked && hadToken) writeVaultToken(null);
+      if (!state.unlocked) vaultNoteSeq++;
+      set({
+        vaultDir: state.dir,
+        vaultDefaultDir: state.defaultDir,
+        vaultInitialized: state.initialized,
+        vaultUnlocked: state.unlocked,
+        vaultRecoveryEnabled: state.recoveryEnabled,
+        vaultNotes: state.notes,
+        vaultLoading: false,
+        ...(state.unlocked ? {} : VAULT_NOTE_RESET),
+        ...(state.initialized
+          ? {}
+          : { vaultActiveNoteId: null }),
+      });
+    } catch {
+      set({ vaultLoading: false });
+    }
+  },
+
+  vaultSetup: async (password, enableRecovery) => {
+    const result = await api.vaultSetup(password, enableRecovery);
+    writeVaultToken(result.token);
+    set({ vaultActiveNoteId: null });
+    await get().loadVaultState();
+    return { recoveryKey: result.recoveryKey };
+  },
+
+  vaultUnlock: async (password) => {
+    try {
+      const result = await api.vaultUnlock(password);
+      writeVaultToken(result.token);
+    } catch (error) {
+      if ((error as { code?: string }).code === 'vault_locked') get().markVaultLocked();
+      throw error;
+    }
+    await get().loadVaultState();
+  },
+
+  vaultLock: async () => {
+    try {
+      if (readVaultToken()) await api.vaultLock();
+    } catch {
+      /* 即使服务端已失效也继续清理本地令牌 */
+    }
+    writeVaultToken(null);
+    vaultNoteSeq++;
+    set({ vaultUnlocked: false, vaultActiveNoteId: null, ...VAULT_NOTE_RESET });
+  },
+
+  vaultReset: async (recoveryKey, newPassword) => {
+    const result = await api.vaultReset(recoveryKey, newPassword);
+    writeVaultToken(result.token);
+    await get().loadVaultState();
+    return { recoveryKey: result.recoveryKey };
+  },
+
+  vaultCreateNote: async (title, content) => {
+    const note = await api.vaultCreateNote(title, content);
+    writeLastVaultNoteId(note.id);
+    set({ vaultActiveNoteId: note.id, vaultLastNoteId: note.id });
+    await get().loadVaultState();
+    return note;
+  },
+
+  vaultDeleteNote: async (id) => {
+    await api.vaultDeleteNote(id);
+    if (get().vaultActiveNoteId === id) set({ vaultActiveNoteId: null });
+    if (get().vaultLastNoteId === id) {
+      writeLastVaultNoteId(null);
+      set({ vaultLastNoteId: null });
+    }
+    await get().loadVaultState();
+  },
+
+  reorderVaultNotes: async (ids) => {
+    const previous = get().vaultNotes;
+    const map = new Map(previous.map((note) => [note.id, note]));
+    const optimistic = ids
+      .map((id) => map.get(id))
+      .filter((note): note is VaultNoteSummary => !!note);
+    if (optimistic.length === previous.length) set({ vaultNotes: optimistic });
+    try {
+      const result = await api.vaultReorderNotes(ids);
+      set({ vaultNotes: result.notes });
+    } catch (error) {
+      set({ vaultNotes: previous });
+      throw error;
+    }
+  },
+
+  loadVaultNote: async (id) => {
+    const seq = ++vaultNoteSeq;
+    if (!id) {
+      set({ ...VAULT_NOTE_RESET });
+      return;
+    }
+    set({ vaultNoteLoading: true, vaultEditing: false });
+    try {
+      const detail = await api.vaultGetNote(id);
+      if (seq !== vaultNoteSeq) return;
+      set({
+        vaultNoteId: detail.id,
+        vaultNoteContent: detail.content,
+        vaultNoteSaved: detail.content,
+        vaultEditing: false,
+        vaultNoteLoading: false,
+        vaultNoteSaving: false,
+      });
+    } catch (error) {
+      if (seq !== vaultNoteSeq) return;
+      set({ ...VAULT_NOTE_RESET });
+      if ((error as { code?: string }).code === 'vault_locked') {
+        get().markVaultLocked();
+        throw error;
+      }
+      if ((error as { status?: number }).status === 404) {
+        void get().loadVaultState();
+        return;
+      }
+      throw error;
+    }
+  },
+
+  beginVaultEdit: () => {
+    const state = get();
+    if (!state.vaultUnlocked || !state.vaultNoteId || state.vaultNoteLoading) return;
+    set({ vaultEditing: true, vaultNoteContent: state.vaultNoteSaved });
+  },
+
+  setVaultNoteDraft: (text) => {
+    set({ vaultNoteContent: text });
+  },
+
+  setVaultImageFolded: (folded) => {
+    set({ vaultImageFolded: folded });
+  },
+
+  requestVaultInsertImages: () => {
+    set((state) => ({ vaultInsertImagesTick: state.vaultInsertImagesTick + 1 }));
+  },
+
+  requestVaultToggleImageFold: () => {
+    set((state) => ({ vaultToggleFoldTick: state.vaultToggleFoldTick + 1 }));
+  },
+
+  cancelVaultEdit: () => {
+    set((state) => ({
+      vaultEditing: false,
+      vaultNoteContent: state.vaultNoteSaved,
+    }));
+  },
+
+  saveVaultNote: async () => {
+    const state = get();
+    const noteId = state.vaultNoteId;
+    if (!noteId || state.vaultNoteSaving) return;
+    const text = state.vaultNoteContent;
+    if (text === state.vaultNoteSaved) return;
+    set({ vaultNoteSaving: true });
+    try {
+      await api.vaultUpdateNote(noteId, text);
+      if (get().vaultNoteId !== noteId) return;
+      set((current) => ({
+        vaultNoteSaving: false,
+        vaultNoteSaved: text,
+        vaultEditing: current.vaultNoteContent === text ? false : current.vaultEditing,
+      }));
+      void get().loadVaultState();
+    } catch (error) {
+      if (get().vaultNoteId === noteId) set({ vaultNoteSaving: false });
+      if ((error as { code?: string }).code === 'vault_locked') get().markVaultLocked();
+      throw error;
+    }
   },
 
   saveProjectPage: async (key, text) => {
@@ -787,7 +1179,13 @@ export const useStore = create<AppState>((set, get) => ({
     saveAppearance(next);
     // Persist the full settings object so a partial patch never wipes the rest.
     void api
-      .saveSettings({ appearance: next, brand: get().brand, statuses: get().statuses })
+      .saveSettings({
+        appearance: next,
+        brand: get().brand,
+        statuses: get().statuses,
+        vault: get().vault,
+        ima: get().ima,
+      })
       .catch(() => {
         /* keep local value if the server is temporarily unavailable */
       });
@@ -798,7 +1196,13 @@ export const useStore = create<AppState>((set, get) => ({
     set({ brand: next });
     saveBrand(next);
     void api
-      .saveSettings({ appearance: get().appearance, brand: next, statuses: get().statuses })
+      .saveSettings({
+        appearance: get().appearance,
+        brand: next,
+        statuses: get().statuses,
+        vault: get().vault,
+        ima: get().ima,
+      })
       .catch(() => {
         /* keep local value if the server is temporarily unavailable */
       });
@@ -809,7 +1213,47 @@ export const useStore = create<AppState>((set, get) => ({
     set({ statuses: next });
     saveStatuses(next);
     void api
-      .saveSettings({ appearance: get().appearance, brand: get().brand, statuses: next })
+      .saveSettings({
+        appearance: get().appearance,
+        brand: get().brand,
+        statuses: next,
+        vault: get().vault,
+        ima: get().ima,
+      })
+      .catch(() => {
+        /* keep local value if the server is temporarily unavailable */
+      });
+  },
+
+  setVault: (patch) => {
+    const next = { ...get().vault, ...patch };
+    set({ vault: next });
+    saveVault(next);
+    void api
+      .saveSettings({
+        appearance: get().appearance,
+        brand: get().brand,
+        statuses: get().statuses,
+        vault: next,
+        ima: get().ima,
+      })
+      .catch(() => {
+        /* keep local value if the server is temporarily unavailable */
+      });
+  },
+
+  setIma: (patch) => {
+    const next = { ...get().ima, ...patch };
+    set({ ima: next });
+    saveIma(next);
+    void api
+      .saveSettings({
+        appearance: get().appearance,
+        brand: get().brand,
+        statuses: get().statuses,
+        vault: get().vault,
+        ima: next,
+      })
       .catch(() => {
         /* keep local value if the server is temporarily unavailable */
       });
@@ -826,7 +1270,16 @@ export const useStore = create<AppState>((set, get) => ({
     });
     const merged = { ...next, statuses };
     cacheSettings(merged);
-    set({ appearance: merged.appearance, brand: merged.brand, statuses });
+    const dirChanged = merged.vault.dir !== get().vault.dir;
+    const enabledChanged = merged.vault.enabled !== get().vault.enabled;
+    set({
+      appearance: merged.appearance,
+      brand: merged.brand,
+      statuses,
+      vault: merged.vault,
+      ima: merged.ima,
+    });
+    if (dirChanged || enabledChanged) void get().loadVaultState();
   },
 
   openProjectDetail: (id) => {

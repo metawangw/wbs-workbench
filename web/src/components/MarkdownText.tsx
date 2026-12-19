@@ -1,9 +1,18 @@
 import { useMemo } from 'react';
-import { marked } from 'marked';
+import { Marked } from 'marked';
 import DOMPurify from 'dompurify';
 import { hoistTableEmbeds } from '../lib/embed';
+import { imageHtml } from '../lib/markdownImage';
 
-marked.setOptions({ gfm: true, breaks: true });
+const markdown = new Marked({
+  gfm: true,
+  breaks: true,
+  renderer: {
+    image(token) {
+      return imageHtml(token.href, token.text ?? '', token.title ?? undefined);
+    },
+  },
+});
 
 export interface ResolvedImage {
   src: string;
@@ -100,7 +109,7 @@ export default function MarkdownText({
       resolveTask,
       resolveImage,
     );
-    let rendered = marked.parse(prepared, { async: false }) as string;
+    let rendered = markdown.parse(prepared, { async: false }) as string;
 
     if (embeds.length > 0) {
       // 占位符落进 `<td>` / `<p>` 里都没问题：替换后再统一交给 DOMPurify。
@@ -109,8 +118,9 @@ export default function MarkdownText({
 
     return DOMPurify.sanitize(rendered, {
       USE_PROFILES: { html: true },
-      // Keep the explicit width attribute from `![[name|100]]`.
-      ADD_ATTR: ['width'],
+      // Keep the explicit width attribute from `![[name|100]]` and the
+      // max-width style from `![alt|100](url)`.
+      ADD_ATTR: ['width', 'style'],
     });
   }, [text, resolveImage, resolveTask]);
 

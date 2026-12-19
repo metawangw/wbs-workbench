@@ -1,4 +1,13 @@
-import type { ProjectDetail, ProjectSummary, TaskFields, AppSettings } from '@wbs/shared';
+import type {
+  AppSettings,
+  ImaFileOption,
+  ImaKnowledgeBaseOption,
+  ImaSyncResult,
+  ImaSyncStatus,
+  ProjectDetail,
+  ProjectSummary,
+  TaskFields,
+} from '@wbs/shared';
 
 export interface AppConfig {
   dataDir: string;
@@ -15,6 +24,39 @@ export interface DirEntry {
   path: string;
 }
 
+export interface VaultNoteSummary {
+  id: string;
+  title: string;
+  fileName: string;
+  updatedAt: string;
+  size: number;
+}
+
+export interface VaultState {
+  dir: string;
+  enabled: boolean;
+  configuredDir: string;
+  defaultDir: string;
+  initialized: boolean;
+  unlocked: boolean;
+  recoveryEnabled: boolean;
+  notes: VaultNoteSummary[];
+}
+
+export interface VaultNoteDetail {
+  id: string;
+  title: string;
+  content: string;
+  updatedAt: string;
+}
+
+/** 保险箱会话令牌：仅随请求头发送，不写入 localStorage。 */
+let vaultToken = '';
+
+export function setVaultToken(token: string | null): void {
+  vaultToken = token ?? '';
+}
+
 export interface DirListing {
   /** Current directory ('' when listing drive roots on Windows). */
   path: string;
@@ -27,6 +69,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     ...init,
     headers: {
       ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(vaultToken ? { 'x-vault-token': vaultToken } : {}),
       ...(init?.headers ?? {}),
     },
   });
@@ -46,7 +89,12 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       payload && typeof payload === 'object' && 'error' in payload
         ? String((payload as { error: unknown }).error)
         : `请求失败（HTTP ${response.status}）`;
-    throw new Error(message);
+    const error = new Error(message) as Error & { code?: string; status?: number };
+    error.status = response.status;
+    if (payload && typeof payload === 'object' && 'code' in payload) {
+      error.code = String((payload as { code: unknown }).code);
+    }
+    throw error;
   }
 
   return payload as T;
@@ -71,6 +119,21 @@ export const api = {
     request<DirListing>(
       `/fs/dirs${dirPath ? `?path=${encodeURIComponent(dirPath)}` : ''}`,
     ),
+  /** 腾讯 ima 知识库同步 */
+  imaKnowledgeBases: (clientId: string, apiKey: string) =>
+    request<{ items: ImaKnowledgeBaseOption[] }>('/ima/knowledge-bases', {
+      method: 'POST',
+      body: JSON.stringify({ clientId, apiKey }),
+    }),
+  imaFiles: () =>
+    request<{ files: ImaFileOption[]; status: ImaSyncStatus }>('/ima/files'),
+  imaStatus: () => request<ImaSyncStatus>('/ima/status'),
+  imaSync: () =>
+    request<ImaSyncResult>('/ima/sync', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
+
   getProject: (id: string) => request<ProjectDetail>(`/projects/${id}`),
 
   createProject: (input: {
@@ -241,6 +304,90 @@ export const api = {
       `/projects/${projectId}/sections/description`,
       { method: 'POST', body: JSON.stringify({ section, description }) },
     ),
+
+  // ---- 保险箱 ----
+  vaultState: () => request<VaultState>('/vault/state'),
+  vaultSetup: (password: string, enableRecovery: boolean) =>
+    request<{ token: string; recoveryKey?: string }>('/vault/setup', {
+      method: 'POST',
+      body: JSON.stringify({ password, enableRecovery }),
+    }),
+  vaultUnlock: (password: string) =>
+    request<{ token: string }>('/vault/unlock', {
+      method: 'POST',
+      body: JSON.stringify({ password }),
+    }),
+  vaultLock: () => request<{ ok: true }>('/vault/lock', { method: 'POST' }),
+  vaultReset: (recoveryKey: string, newPassword: string) =>
+    request<{ token: string; recoveryKey?: string }>('/vault/reset', {
+      method: 'POST',
+      body: JSON.stringify({ recoveryKey, newPassword }),
+    }),
+  vaultChangePassword: (currentPassword: string, newPassword: string) =>
+    request<{ ok: true }>('/vault/password', {
+      method: 'PUT',
+      body: JSON.stringify({ currentPassword, newPassword }),
+    }),
+  vaultEnableRecovery: (password: string) =>
+    request<{ recoveryKey: string }>('/vault/recovery/enable', {
+      method: 'POST',
+      body: JSON.stringify({ password }),
+    }),
+  vaultRegenerateRecovery: (password: string) =>
+    request<{ recoveryKey: string }>('/vault/recovery/regenerate', {
+      method: 'POST',
+      body: JSON.stringify({ password }),
+    }),
+  vaultDisableRecovery: (password: string) =>
+    request<{ ok: true }>('/vault/recovery/disable', {
+      method: 'POST',
+      body: JSON.stringify({ password }),
+    }),
+  vaultGetNote: (id: string) => request<VaultNoteDetail>(`/vault/notes/${encodeURIComponent(id)}`),
+  vaultCreateNote: (title: string, content: string) =>
+    request<VaultNoteSummary>('/vault/notes', {
+      method: 'POST',
+      body: JSON.stringify({ title, content }),
+    }),
+  vaultUpdateNote: (id: string, content: string) =>
+    request<{ updatedAt: string }>(`/vault/notes/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ content }),
+    }),
+  vaultRenameNote: (id: string, title: string) =>
+    request<VaultNoteSummary>(`/vault/notes/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ title }),
+    }),
+  vaultReorderNotes: (ids: string[]) =>
+    request<{ notes: VaultNoteSummary[] }>('/vault/notes/reorder', {
+      method: 'POST',
+      body: JSON.stringify({ ids }),
+    }),
+  vaultDeleteNote: (id: string) =>
+    request<{ ok: true }>(`/vault/notes/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  vaultExportNote: (id: string) =>
+    request<{ fileName: string; content: string }>(
+      `/vault/notes/${encodeURIComponent(id)}/export`,
+      { method: 'POST' },
+    ),
+  vaultImportNote: (input: { fileName?: string; content: string; secret: string }) =>
+    request<VaultNoteSummary>('/vault/import', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  vaultInspectDir: (target: string) =>
+    request<{ target: string; state: 'compatible' | 'empty' | 'nonempty' }>(
+      `/vault/dirs/inspect?path=${encodeURIComponent(target)}`,
+    ),
+  vaultApplyDir: (target: string, action: 'load' | 'new' | 'migrate') =>
+    request<{ ok: true; state: string; dir: string }>('/vault/dirs/apply', {
+      method: 'POST',
+      body: JSON.stringify({ target, action }),
+    }),
+  /** Reveal the unlocked vault directory in the OS file manager. */
+  openVaultFolder: () =>
+    request<{ ok: true; path: string }>('/vault/open-folder', { method: 'POST' }),
 
   /** Open the project's Markdown file with the OS default program. */
   openProjectFile: (projectId: string) =>

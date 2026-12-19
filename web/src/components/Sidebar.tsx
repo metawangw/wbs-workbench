@@ -8,11 +8,13 @@ import {
   EditOutlined,
   FileAddOutlined,
   FolderAddOutlined,
+  LockOutlined,
   PlusOutlined,
   ProjectOutlined,
   ReloadOutlined,
   SearchOutlined,
   SettingOutlined,
+  UnlockOutlined,
   UpOutlined,
 } from '@ant-design/icons';
 import type { ProjectSummary } from '@wbs/shared';
@@ -96,8 +98,43 @@ export default function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const reorderFolders = useStore((state) => state.reorderFolders);
   const renameFolder = useStore((state) => state.renameFolder);
   const deleteFolder = useStore((state) => state.deleteFolder);
+  const vaultEnabled = useStore((state) => state.vault.enabled);
+  const vaultInitialized = useStore((state) => state.vaultInitialized);
+  const vaultUnlocked = useStore((state) => state.vaultUnlocked);
+  const vaultNotes = useStore((state) => state.vaultNotes);
+  const vaultActiveNoteId = useStore((state) => state.vaultActiveNoteId);
+  const openVaultPage = useStore((state) => state.openVaultPage);
+  const openVaultNote = useStore((state) => state.openVaultNote);
+  const requestNewVaultNote = useStore((state) => state.requestNewVaultNote);
+  const reorderVaultNotes = useStore((state) => state.reorderVaultNotes);
+  const vaultLock = useStore((state) => state.vaultLock);
   const { message } = AntApp.useApp();
   const [query, setQuery] = useState('');
+  const [collapsedSections, setCollapsedSections] = useState<string[]>(() => {
+    try {
+      const raw = window.localStorage.getItem('wbs.sidebar.collapsedSections');
+      const parsed: unknown = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed)
+        ? parsed.filter((item): item is string => typeof item === 'string')
+        : [];
+    } catch {
+      return [];
+    }
+  });
+  const toggleSection = (key: string) => {
+    setCollapsedSections((previous) => {
+      const next = previous.includes(key)
+        ? previous.filter((item) => item !== key)
+        : [...previous, key];
+      try {
+        window.localStorage.setItem('wbs.sidebar.collapsedSections', JSON.stringify(next));
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
+  };
+  const isSectionCollapsed = (key: string) => collapsedSections.includes(key);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dropInfo, setDropInfo] = useState<{
     id: string;
@@ -128,7 +165,13 @@ export default function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   });
   const dragIdRef = useRef<string | null>(null);
   const dragFolderRef = useRef<string | null>(null);
+  const vaultDragIdRef = useRef<string | null>(null);
   const lastDragEndRef = useRef(0);
+  const [draggingVaultNoteId, setDraggingVaultNoteId] = useState<string | null>(null);
+  const [vaultDropInfo, setVaultDropInfo] = useState<{
+    id: string;
+    position: 'before' | 'after';
+  } | null>(null);
 
   const groups = useMemo(
     () => groupProjects(projects, folders, query),
@@ -175,6 +218,30 @@ export default function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
     setDraggingFolder(null);
     dragIdRef.current = null;
     dragFolderRef.current = null;
+    lastDragEndRef.current = Date.now();
+  };
+
+  const applyVaultDrop = (
+    sourceId: string,
+    targetId: string,
+    position: 'before' | 'after',
+  ) => {
+    if (sourceId === targetId) return;
+    const ids = vaultNotes.map((note) => note.id);
+    const from = ids.indexOf(sourceId);
+    if (from < 0 || !ids.includes(targetId)) return;
+    ids.splice(from, 1);
+    const index = ids.indexOf(targetId);
+    ids.splice(position === 'before' ? index : index + 1, 0, sourceId);
+    void reorderVaultNotes(ids).catch((error: unknown) => {
+      message.error(error instanceof Error ? error.message : '资料排序失败');
+    });
+  };
+
+  const clearVaultDrag = () => {
+    setVaultDropInfo(null);
+    setDraggingVaultNoteId(null);
+    vaultDragIdRef.current = null;
     lastDragEndRef.current = Date.now();
   };
 
@@ -287,10 +354,17 @@ export default function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
       </button>
 
       <div className="side-section-row">
-        <span className="side-section-title">
+        <button
+          type="button"
+          className="side-section-title"
+          title={isSectionCollapsed('projects') ? '展开项目列表' : '折叠项目列表'}
+          aria-label={isSectionCollapsed('projects') ? '展开项目列表' : '折叠项目列表'}
+          aria-expanded={!isSectionCollapsed('projects')}
+          onClick={() => toggleSection('projects')}
+        >
           <ProjectOutlined />
           项目列表
-        </span>
+        </button>
         <span className="side-row-tools">
           <button
             type="button"
@@ -320,6 +394,7 @@ export default function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         <span className="side-row-count">{projects.length}</span>
       </div>
 
+      {!isSectionCollapsed('projects') ? (
       <div className="project-list">
         {loadingProjects && projects.length === 0 ? (
           <div className="side-skeletons">
@@ -634,6 +709,140 @@ export default function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
           </div>
         ) : null}
       </div>
+      ) : null}
+
+      {vaultEnabled ? (
+        <div className="side-vault">
+          <div className="side-section-row">
+            <button
+              type="button"
+              className="side-section-title"
+              title={
+                !vaultUnlocked
+                  ? '打开保险箱'
+                  : isSectionCollapsed('vault')
+                    ? '展开保险箱'
+                    : '折叠保险箱'
+              }
+              aria-label={
+                !vaultUnlocked
+                  ? '打开保险箱'
+                  : isSectionCollapsed('vault')
+                    ? '展开保险箱'
+                    : '折叠保险箱'
+              }
+              aria-expanded={vaultUnlocked ? !isSectionCollapsed('vault') : undefined}
+              onClick={() => {
+                if (!vaultUnlocked) {
+                  onNavigate?.();
+                  openVaultPage();
+                  return;
+                }
+                toggleSection('vault');
+              }}
+            >
+              <LockOutlined />
+              保险箱
+            </button>
+            <span className="side-row-tools">
+              {vaultInitialized && vaultUnlocked ? (
+                <button
+                  type="button"
+                  className="side-row-btn"
+                  title="锁定保险箱"
+                  aria-label="锁定保险箱"
+                  onClick={() => {
+                    void vaultLock().then(() => message.success('保险箱已锁定'));
+                  }}
+                >
+                  <LockOutlined />
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="side-row-btn"
+                title={vaultInitialized && vaultUnlocked ? '新建资料' : '打开保险箱'}
+                aria-label={vaultInitialized && vaultUnlocked ? '新建资料' : '打开保险箱'}
+                onClick={() => {
+                  onNavigate?.();
+                  if (vaultInitialized && vaultUnlocked) {
+                    openVaultPage();
+                    requestNewVaultNote();
+                  } else {
+                    openVaultPage();
+                  }
+                }}
+              >
+                <PlusOutlined />
+              </button>
+            </span>
+            <span className="side-row-count">{vaultNotes.length}</span>
+          </div>
+          {vaultUnlocked && !isSectionCollapsed('vault') ? (
+            <div className="side-vault-list">
+              {vaultNotes.length === 0 ? (
+                <div className="side-vault-empty">暂无资料，点击 + 新建</div>
+              ) : (
+                vaultNotes.map((note) => (
+                  <button
+                    type="button"
+                    key={note.id}
+                    draggable
+                    className={[
+                      'side-vault-note',
+                      page === 'vault' && vaultActiveNoteId === note.id ? 'is-active' : '',
+                      draggingVaultNoteId === note.id ? 'row-dragging' : '',
+                      vaultDropInfo?.id === note.id
+                        ? `drop-${vaultDropInfo.position}`
+                        : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' ')}
+                    title="拖动调整顺序，点击查看资料"
+                    onClick={() => {
+                      if (Date.now() - lastDragEndRef.current < 250) return;
+                      onNavigate?.();
+                      openVaultNote(note.id);
+                    }}
+                    onDragStart={(event: DragEvent<HTMLElement>) => {
+                      vaultDragIdRef.current = note.id;
+                      setDraggingVaultNoteId(note.id);
+                      setVaultDropInfo(null);
+                      event.dataTransfer.effectAllowed = 'move';
+                      event.dataTransfer.setData('text/plain', note.id);
+                    }}
+                    onDragOver={(event: DragEvent<HTMLElement>) => {
+                      const sourceId = vaultDragIdRef.current;
+                      if (!sourceId || sourceId === note.id) return;
+                      event.preventDefault();
+                      event.stopPropagation();
+                      event.dataTransfer.dropEffect = 'move';
+                      const position = dropSideFor(event);
+                      setVaultDropInfo((previous) =>
+                        previous?.id === note.id && previous.position === position
+                          ? previous
+                          : { id: note.id, position },
+                      );
+                    }}
+                    onDrop={(event: DragEvent<HTMLElement>) => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      const sourceId =
+                        vaultDragIdRef.current ?? event.dataTransfer.getData('text/plain');
+                      const position = dropSideFor(event);
+                      clearVaultDrag();
+                      if (sourceId) applyVaultDrop(sourceId, note.id, position);
+                    }}
+                    onDragEnd={clearVaultDrag}
+                  >
+                    <span className="side-vault-note-name">{note.title}</span>
+                  </button>
+                ))
+              )}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
 
       <div className="side-foot-row">
         <Tooltip title="设置">

@@ -1,15 +1,15 @@
 /**
- * 保险箱（加密 Markdown 资料库）服务端实现。
+ * 保险箱（加密 Markdown 资料库）服务端实现 —— 全内嵌模式。
  *
- * 加密结构（信封加密）：
- *   - DEK：随机 256 位数据密钥，只存在于解锁后的服务端内存，绝不落盘。
- *   - 口令 / 恢复密钥：各自经过独立盐 + scrypt 派生 KEK，用 AES-256-GCM
- *     「包裹」同一把 DEK，形成两份信封，存放在 <保险箱目录>/.wbs-vault.json。
- *   - 每个资料保存为 `<标题>.md`，内容为 AES-256-GCM 密文；文件头只含
- *     版本、vaultId、文件 id、nonce 等明文信息。文件名（标题）可见且可改，
- *     AAD 绑定 fid 而不是文件名，所以重命名不影响解密。
- *   - 自包含单文件（可选导出）：在文件头额外内嵌加密的信封副本，拿到单个
- *     文件的人只要知道原口令或原恢复密钥即可在任意机器上解密。
+ * 每个资料保存为 `<标题>.md`，文件本身即完整的自包含加密文档：
+ *   - 文件头含 v / vid / fid / nonce / ord，以及 `sc: 1` + `env:`（加密信封副本：
+ *     口令信封 + 可选恢复信封，分别用独立盐 + scrypt 派生 KEK 后以 AES-256-GCM
+ *     包裹同一把随机 256 位 DEK）。
+ *   - 正文为 AES-256-GCM 密文，AAD 绑定 vid + fid，所以重命名文件不影响解密。
+ *   - 目录下不再保存 `.wbs-vault.json`：保险箱由目录内的加密 md 文件构成，解锁时
+ *     用输入口令依次尝试文件内嵌的口令信封，解出对应 vid 的 DEK。
+ *   - 旧版本的 `.wbs-vault.json` 在首次访问时自动迁移（把信封与顺序写入每个 md
+ *     的文件头）并删除。
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -59,16 +59,21 @@ export interface Envelope {
   ct: string;
 }
 
+interface VaultEnv {
+  password: Envelope;
+  recovery?: Envelope;
+}
+
+/** 旧版目录元数据：仅用于读取并迁移历史 `.wbs-vault.json`。 */
 interface VaultMeta {
   format: 'wbs-vault';
   version: 1;
   vaultId: string;
   createdAt: string;
   updatedAt: string;
-  envelopes: {
-    password: Envelope;
-    recovery?: Envelope;
-  };
+  envelopes: VaultEnv;
+  /** 资料显示顺序（fid 列表）；缺失时按文件名排序。 */
+  order?: string[];
 }
 
 export interface VaultNoteSummary {
@@ -84,18 +89,51 @@ interface ParsedVaultFile {
   fid: string;
   nonce: string;
   data: string;
-  env?: { password?: Envelope; recovery?: Envelope };
+  env?: VaultEnv;
+  /** 列表排序序号（全内嵌模式写入文件头，取代旧版 meta.order）。 */
+  ord?: number;
+}
+
+interface VaultFileEntry {
+  fileName: string;
+  raw: string;
+  parsed: ParsedVaultFile;
+}
+
+interface VaultGroup {
+  vid: string;
+  env: VaultEnv;
+  files: VaultFileEntry[];
+}
+
+interface MatchedTarget {
+  vid: string;
+  dek: Buffer;
+  env: VaultEnv;
+  files?: VaultFileEntry[];
+  pending?: PendingVault;
+  meta?: VaultMeta;
 }
 
 interface Session {
   token: string;
-  vaultId: string;
   dir: string;
-  dek: Buffer;
+  /** 每个已解锁保险箱（vid）对应的 DEK。 */
+  deks: Map<string, Buffer>;
+  /** 新建资料默认归属的保险箱 vid。 */
+  primaryVid: string;
   lastUsed: number;
 }
 
+/** 尚未落盘的新建保险箱：口令/恢复信封暂存于内存，写入第一份资料时随文件内嵌。 */
+interface PendingVault {
+  dir: string;
+  vid: string;
+  env: VaultEnv;
+}
+
 const sessions = new Map<string, Session>();
+const pendingVaults = new Map<string, PendingVault>();
 let failedAttempts: { count: number; until: number } = { count: 0, until: 0 };
 
 function checkRateLimit(): void {
@@ -153,7 +191,7 @@ function unwrapEnvelope(env: unknown, secret: string, kind: 'password' | 'recove
  * 内部先把 secret 规范化，再作为 scrypt 的输入；信封里已带盐。
  */
 function wrapSecretDek(dek: Buffer, secret: string, kind: 'password' | 'recovery'): Envelope {
-  const normalized = secret.normalize('NFKC');
+  const normalized = kind === 'recovery' ? recoveryToSecret(secret) : secret.normalize('NFKC');
   const salt = crypto.randomBytes(16);
   const kdf: KdfParams = {
     alg: 'scrypt',
@@ -226,7 +264,10 @@ function normalizeRecoveryKey(input: string): string {
 }
 
 function recoveryToSecret(input: string): string {
-  return normalizeRecoveryKey(input);
+  const normalized = normalizeRecoveryKey(input);
+  // base32Decode 顺带校验字符集，保证与旧密钥格式一致。
+  base32Decode(normalized);
+  return normalized;
 }
 
 function isEnvelope(value: unknown): value is Envelope {
@@ -246,6 +287,16 @@ function isEnvelope(value: unknown): value is Envelope {
     typeof kdf.p === 'number' &&
     typeof kdf.dkLen === 'number'
   );
+}
+
+function normalizeEnv(value: unknown): VaultEnv | null {
+  if (!value || typeof value !== 'object') return null;
+  const raw = value as { password?: unknown; recovery?: unknown };
+  if (!isEnvelope(raw.password)) return null;
+  return {
+    password: raw.password,
+    ...(isEnvelope(raw.recovery) ? { recovery: raw.recovery } : {}),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -292,11 +343,9 @@ function decryptContent(dek: Buffer, file: ParsedVaultFile): string {
   }
 }
 
-function renderVaultFile(
-  parts: ParsedVaultFile,
-  opts?: { chunks?: boolean },
-): string {
+function renderVaultFile(parts: ParsedVaultFile, opts?: { chunks?: boolean }): string {
   const lines = [BEGIN, 'v: 1', `vid: ${parts.vid}`, `fid: ${parts.fid}`, `nonce: ${parts.nonce}`];
+  if (typeof parts.ord === 'number') lines.push(`ord: ${parts.ord}`);
   if (parts.env) {
     lines.push('sc: 1');
     lines.push(`env: ${Buffer.from(JSON.stringify(parts.env), 'utf8').toString('base64')}`);
@@ -332,20 +381,30 @@ function parseVaultFile(raw: string): ParsedVaultFile | null {
   const fid = header.get('fid') ?? '';
   const nonce = header.get('nonce') ?? '';
   if (!vid || !fid || !nonce || !data) return null;
-  let env: ParsedVaultFile['env'];
+  let env: VaultEnv | undefined;
   const envRaw = header.get('env');
   if (header.get('sc') === '1' && envRaw) {
     try {
-      env = JSON.parse(Buffer.from(envRaw, 'base64').toString('utf8')) as ParsedVaultFile['env'];
+      const decoded = JSON.parse(Buffer.from(envRaw, 'base64').toString('utf8')) as unknown;
+      env = normalizeEnv(decoded) ?? undefined;
     } catch {
       env = undefined;
     }
   }
-  return { vid, fid, nonce, data, env };
+  const ordRaw = header.get('ord');
+  const ord = ordRaw !== undefined && /^\d+$/.test(ordRaw) ? Number(ordRaw) : undefined;
+  return {
+    vid,
+    fid,
+    nonce,
+    data,
+    ...(env ? { env } : {}),
+    ...(ord !== undefined ? { ord } : {}),
+  };
 }
 
 // ---------------------------------------------------------------------------
-// 目录 / 元数据
+// 目录 / 元数据（旧版元数据仅用于迁移）
 // ---------------------------------------------------------------------------
 
 export function metaFilePath(dir: string): string {
@@ -355,7 +414,24 @@ export function metaFilePath(dir: string): string {
 async function writeFileAtomic(target: string, content: string): Promise<void> {
   const temp = `${target}.${process.pid}.${Date.now()}.tmp`;
   await fs.writeFile(temp, content, 'utf8');
-  await fs.rename(temp, target);
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    try {
+      await fs.rename(temp, target);
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== 'EPERM' && code !== 'EACCES' && code !== 'EBUSY') {
+        lastError = error;
+        break;
+      }
+      lastError = error;
+      // Windows 上安全软件/索引器可能短暂占用目标文件，退避重试。
+      await new Promise((resolve) => setTimeout(resolve, 40 * (attempt + 1)));
+    }
+  }
+  await fs.unlink(temp).catch(() => undefined);
+  throw lastError;
 }
 
 async function readMeta(dir: string): Promise<VaultMeta | null> {
@@ -371,52 +447,29 @@ async function readMeta(dir: string): Promise<VaultMeta | null> {
     const meta = parsed as Partial<VaultMeta>;
     if (meta.format !== 'wbs-vault' || meta.version !== 1) return null;
     if (typeof meta.vaultId !== 'string' || !meta.vaultId) return null;
-    const envelopes = meta.envelopes;
-    if (!envelopes || !isEnvelope(envelopes.password)) return null;
-    if (envelopes.recovery !== undefined && !isEnvelope(envelopes.recovery)) return null;
+    const envelopes = normalizeEnv(meta.envelopes);
+    if (!envelopes) return null;
+    const order = Array.isArray(meta.order)
+      ? meta.order.filter((id): id is string => typeof id === 'string')
+      : undefined;
     return {
       format: 'wbs-vault',
       version: 1,
       vaultId: meta.vaultId,
       createdAt: meta.createdAt ?? new Date().toISOString(),
       updatedAt: meta.updatedAt ?? new Date().toISOString(),
-      envelopes: {
-        password: envelopes.password,
-        ...(envelopes.recovery ? { recovery: envelopes.recovery } : {}),
-      },
+      envelopes,
+      ...(order ? { order } : {}),
     };
   } catch {
     return null;
   }
 }
 
-async function requireMeta(dir: string): Promise<VaultMeta> {
-  const meta = await readMeta(dir);
-  if (!meta) throw new VaultError(404, '保险箱尚未创建');
-  return meta;
-}
-
 async function writeMeta(dir: string, meta: VaultMeta): Promise<void> {
   meta.updatedAt = new Date().toISOString();
   await fs.mkdir(dir, { recursive: true });
   await writeFileAtomic(metaFilePath(dir), JSON.stringify(meta, null, 2) + '\n');
-}
-
-export async function inspectVaultDir(dir: string): Promise<'compatible' | 'empty' | 'nonempty'> {
-  const meta = await readMeta(dir).catch(() => null);
-  if (meta) return 'compatible';
-  let entries: string[];
-  try {
-    entries = await fs.readdir(dir);
-  } catch {
-    return 'empty';
-  }
-  const visible = entries.filter((name) => !name.startsWith('.'));
-  return visible.length === 0 ? 'empty' : 'nonempty';
-}
-
-export async function vaultExists(dir: string): Promise<boolean> {
-  return (await readMeta(dir)) !== null;
 }
 
 function sanitizeTitle(input: unknown): string {
@@ -454,16 +507,19 @@ function titleFromFileName(fileName: string): string {
 
 const SKIP_VAULT_DIRS = new Set(['node_modules']);
 
-async function scanVaultFiles(
-  dir: string,
-): Promise<Array<{ fileName: string; raw: string; parsed: ParsedVaultFile }>> {
+// ---------------------------------------------------------------------------
+// 扫描 / 迁移 / 分组
+// ---------------------------------------------------------------------------
+
+/** 扫描目录下所有可解析的保险箱格式 md（不要求带内嵌信封）。 */
+async function scanParsedFiles(dir: string): Promise<VaultFileEntry[]> {
   let entries;
   try {
     entries = await fs.readdir(dir, { withFileTypes: true });
   } catch {
     return [];
   }
-  const out: Array<{ fileName: string; raw: string; parsed: ParsedVaultFile }> = [];
+  const out: VaultFileEntry[] = [];
   for (const entry of entries) {
     if (!entry.isFile()) continue;
     if (entry.name.startsWith('.') || SKIP_VAULT_DIRS.has(entry.name)) continue;
@@ -483,8 +539,76 @@ async function scanVaultFiles(
   return out;
 }
 
-export async function listNotes(dir: string): Promise<VaultNoteSummary[]> {
-  const files = await scanVaultFiles(dir);
+/**
+ * 旧版 `.wbs-vault.json` 自动迁移：把信封副本与排序写入同目录内属于该保险箱的
+ * 每个 md 文件头，然后删除 `.wbs-vault.json`。
+ * 若目录里没有任何资料文件，则保留旧元数据，直到创建第一份资料时再完成迁移。
+ */
+async function ensureMigrated(dir: string): Promise<void> {
+  const meta = await readMeta(dir);
+  if (!meta) return;
+  const files = await scanParsedFiles(dir);
+  if (files.length === 0) return;
+  const order = meta.order ?? [];
+  const orderIndex = new Map(order.map((id, i) => [id, i]));
+  let migrated = 0;
+  let cursor = order.length;
+  for (const file of files) {
+    const parsed = file.parsed;
+    if (parsed.vid !== meta.vaultId) continue;
+    const env: VaultEnv =
+      parsed.env ?? {
+        password: meta.envelopes.password,
+        ...(meta.envelopes.recovery ? { recovery: meta.envelopes.recovery } : {}),
+      };
+    const ord = parsed.ord ?? orderIndex.get(parsed.fid) ?? cursor++;
+    const next = renderVaultFile({ ...parsed, env, ord });
+    if (next !== file.raw) {
+      await writeFileAtomic(path.join(dir, file.fileName), next);
+    }
+    migrated += 1;
+  }
+  if (migrated > 0) {
+    await fs.unlink(metaFilePath(dir)).catch(() => undefined);
+  }
+}
+
+function compareEntries(a: VaultFileEntry, b: VaultFileEntry): number {
+  const ao = a.parsed.ord;
+  const bo = b.parsed.ord;
+  if (ao !== undefined && bo !== undefined && ao !== bo) return ao - bo;
+  if (ao !== undefined && bo === undefined) return -1;
+  if (bo !== undefined && ao === undefined) return 1;
+  return a.fileName.localeCompare(b.fileName, 'zh-Hans-CN');
+}
+
+/** 目录中的全内嵌资料文件（带内嵌信封，按 ord / 文件名排序）。 */
+async function scanEmbeddedFiles(dir: string): Promise<VaultFileEntry[]> {
+  await ensureMigrated(dir);
+  const files = await scanParsedFiles(dir);
+  const out: VaultFileEntry[] = [];
+  for (const file of files) {
+    const env = normalizeEnv(file.parsed.env);
+    if (!env) continue;
+    out.push({ fileName: file.fileName, raw: file.raw, parsed: { ...file.parsed, env } });
+  }
+  out.sort(compareEntries);
+  return out;
+}
+
+function collectGroups(files: VaultFileEntry[]): VaultGroup[] {
+  const groups = new Map<string, VaultGroup>();
+  for (const file of files) {
+    const env = file.parsed.env;
+    if (!env) continue;
+    const existing = groups.get(file.parsed.vid);
+    if (existing) existing.files.push(file);
+    else groups.set(file.parsed.vid, { vid: file.parsed.vid, env, files: [file] });
+  }
+  return [...groups.values()];
+}
+
+async function summarizeFiles(dir: string, files: VaultFileEntry[]): Promise<VaultNoteSummary[]> {
   const notes: VaultNoteSummary[] = [];
   for (const file of files) {
     const stat = await fs.stat(path.join(dir, file.fileName)).catch(() => null);
@@ -499,19 +623,77 @@ export async function listNotes(dir: string): Promise<VaultNoteSummary[]> {
   return notes;
 }
 
-async function findNoteFile(
+export async function listNotes(dir: string): Promise<VaultNoteSummary[]> {
+  const files = await scanEmbeddedFiles(dir);
+  return summarizeFiles(dir, files);
+}
+
+/** 调整资料顺序：把顺序序号写入每个 md 文件头（ord），不改动密文内容。 */
+export async function reorderNotes(
   dir: string,
-  fid: string,
-): Promise<{ fileName: string; raw: string; parsed: ParsedVaultFile }> {
-  const files = await scanVaultFiles(dir);
+  token: string | undefined,
+  idsInput: unknown,
+): Promise<VaultNoteSummary[]> {
+  requireSession(token, dir);
+  if (!Array.isArray(idsInput)) throw new VaultError(400, '排序参数不正确');
+  const files = await scanEmbeddedFiles(dir);
+  const byFid = new Map<string, VaultFileEntry>();
+  const currentOrder: string[] = [];
+  for (const file of files) {
+    if (byFid.has(file.parsed.fid)) continue;
+    byFid.set(file.parsed.fid, file);
+    currentOrder.push(file.parsed.fid);
+  }
+  const next: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of idsInput) {
+    if (typeof raw !== 'string' || !byFid.has(raw) || seen.has(raw)) continue;
+    seen.add(raw);
+    next.push(raw);
+  }
+  for (const id of currentOrder) {
+    if (!seen.has(id)) next.push(id);
+  }
+  for (let index = 0; index < next.length; index += 1) {
+    const entry = byFid.get(next[index]);
+    if (!entry) continue;
+    if (entry.parsed.ord === index) continue;
+    const text = renderVaultFile({ ...entry.parsed, ord: index });
+    await writeFileAtomic(path.join(dir, entry.fileName), text);
+  }
+  return listNotes(dir);
+}
+
+async function findNoteFile(dir: string, fid: string): Promise<VaultFileEntry> {
+  const files = await scanEmbeddedFiles(dir);
   const hit = files.find((file) => file.parsed.fid === fid);
   if (!hit) throw new VaultError(404, '资料不存在或已被删除');
   return hit;
 }
 
+async function findNoteByFileName(dir: string, fileName: string): Promise<VaultFileEntry> {
+  const files = await scanEmbeddedFiles(dir);
+  const hit = files.find((file) => file.fileName === fileName);
+  if (!hit) throw new VaultError(404, '资料不存在或已被删除');
+  return hit;
+}
+
 // ---------------------------------------------------------------------------
-// 会话
+// 未落盘保险箱 / 会话
 // ---------------------------------------------------------------------------
+
+function pendingFor(dir: string): PendingVault | undefined {
+  return pendingVaults.get(path.resolve(dir));
+}
+
+function setPending(dir: string, vid: string, env: VaultEnv): void {
+  const resolved = path.resolve(dir);
+  pendingVaults.set(resolved, { dir: resolved, vid, env });
+}
+
+function clearPending(dir: string): void {
+  pendingVaults.delete(path.resolve(dir));
+}
 
 function sweepSessions(): void {
   const now = Date.now();
@@ -520,31 +702,31 @@ function sweepSessions(): void {
   }
 }
 
-function createSession(dir: string, meta: VaultMeta, dek: Buffer): string {
+function createSession(dir: string, deks: Map<string, Buffer>, primaryVid: string): string {
   sweepSessions();
   const token = crypto.randomBytes(32).toString('base64url');
   sessions.set(token, {
     token,
-    vaultId: meta.vaultId,
-    dir,
-    dek: Buffer.from(dek),
+    dir: path.resolve(dir),
+    deks: new Map(deks),
+    primaryVid,
     lastUsed: Date.now(),
   });
   return token;
 }
 
-function findSession(token: string | undefined, dir: string, meta: VaultMeta): Session | null {
+function findSession(token: string | undefined, dir: string): Session | null {
   if (!token) return null;
   sweepSessions();
   const session = sessions.get(token);
   if (!session) return null;
-  if (session.vaultId !== meta.vaultId || session.dir !== dir) return null;
+  if (session.dir !== path.resolve(dir)) return null;
   session.lastUsed = Date.now();
   return session;
 }
 
-function requireSession(token: string | undefined, dir: string, meta: VaultMeta): Session {
-  const session = findSession(token, dir, meta);
+function requireSession(token: string | undefined, dir: string): Session {
+  const session = findSession(token, dir);
   if (!session) throw new VaultError(401, '保险箱已锁定，请重新输入密码');
   return session;
 }
@@ -553,20 +735,39 @@ export function dropSession(token: string | undefined): void {
   if (token) sessions.delete(token);
 }
 
+function dropDirSessions(dir: string): void {
+  const resolved = path.resolve(dir);
+  for (const [token, session] of sessions) {
+    if (session.dir === resolved) sessions.delete(token);
+  }
+}
+
 export function clearVaultSessions(): void {
   sessions.clear();
 }
 
-export function isUnlocked(token: string | undefined, dir: string, vaultId: string): boolean {
-  const session = token ? sessions.get(token) : undefined;
-  if (!session) return false;
-  if (session.vaultId !== vaultId || session.dir !== dir) return false;
-  if (Date.now() - session.lastUsed > SESSION_TTL_MS) {
-    sessions.delete(session.token);
-    return false;
-  }
-  session.lastUsed = Date.now();
-  return true;
+/** 仅校验当前会话是否仍处于解锁状态（不读取任何资料内容）。 */
+export async function assertVaultUnlocked(
+  dir: string,
+  token: string | undefined,
+): Promise<void> {
+  const session = findSession(token, dir);
+  if (!session) throw new VaultError(401, '保险箱已锁定，请重新输入密码');
+}
+
+function isDirUnlocked(token: string | undefined, dir: string): boolean {
+  return findSession(token, dir) !== null;
+}
+
+async function dirHasVault(dir: string): Promise<boolean> {
+  if (pendingFor(dir)) return true;
+  if (await readMeta(dir)) return true;
+  const files = await scanParsedFiles(dir);
+  return files.some((file) => normalizeEnv(file.parsed.env) !== null);
+}
+
+export async function vaultExists(dir: string): Promise<boolean> {
+  return dirHasVault(dir);
 }
 
 // ---------------------------------------------------------------------------
@@ -586,8 +787,11 @@ export async function getPublicState(
   dir: string,
   token?: string,
 ): Promise<VaultPublicState> {
+  const files = await scanEmbeddedFiles(dir);
   const meta = await readMeta(dir);
-  if (!meta) {
+  const pending = pendingFor(dir);
+  const initialized = files.length > 0 || !!pending || !!meta;
+  if (!initialized) {
     return {
       dir,
       initialized: false,
@@ -597,21 +801,19 @@ export async function getPublicState(
       hasDirSetting: false,
     };
   }
+  const groups = collectGroups(files);
+  let recoveryEnabled = false;
+  if (groups.length > 0) recoveryEnabled = !!groups[0].env.recovery;
+  else if (pending) recoveryEnabled = !!pending.env.recovery;
+  else if (meta) recoveryEnabled = !!meta.envelopes.recovery;
   return {
     dir,
     initialized: true,
-    unlocked: isUnlocked(token, dir, meta.vaultId),
-    recoveryEnabled: !!meta.envelopes.recovery,
-    notes: await listNotes(dir),
+    unlocked: isDirUnlocked(token, dir),
+    recoveryEnabled,
+    notes: await summarizeFiles(dir, files),
     hasDirSetting: false,
   };
-}
-
-function verifyPassword(meta: VaultMeta, password: string, expectedDek: Buffer): void {
-  const dek = unwrapEnvelope(meta.envelopes.password, password, 'password');
-  if (!crypto.timingSafeEqual(dek, expectedDek)) {
-    throw new VaultError(400, '密码不正确');
-  }
 }
 
 export async function setupVault(
@@ -621,48 +823,65 @@ export async function setupVault(
 ): Promise<{ token: string; recoveryKey?: string }> {
   if (!password || !password.trim()) throw new VaultError(400, '密码不能为空');
   await fs.mkdir(dir, { recursive: true });
-  if (await readMeta(dir)) throw new VaultError(409, '该目录已存在保险箱');
+  if (await dirHasVault(dir)) throw new VaultError(409, '该目录已存在保险箱');
   const dek = crypto.randomBytes(32);
-  const now = new Date().toISOString();
-  const meta: VaultMeta = {
-    format: 'wbs-vault',
-    version: 1,
-    vaultId: crypto.randomUUID(),
-    createdAt: now,
-    updatedAt: now,
-    envelopes: {
-      password: wrapSecretDek(dek, password, 'password'),
-    },
-  };
+  const vid = crypto.randomUUID();
+  const env: VaultEnv = { password: wrapSecretDek(dek, password, 'password') };
   let recoveryKey: string | undefined;
   if (enableRecovery) {
     recoveryKey = generateRecoveryKey();
-    meta.envelopes.recovery = wrapSecretDek(dek, recoveryKey, 'recovery');
+    env.recovery = wrapSecretDek(dek, recoveryKey, 'recovery');
   }
-  await writeMeta(dir, meta);
-  clearVaultSessions();
-  const token = createSession(dir, meta, dek);
+  setPending(dir, vid, env);
+  dropDirSessions(dir);
+  const token = createSession(dir, new Map([[vid, dek]]), vid);
   return { token, ...(recoveryKey ? { recoveryKey } : {}) };
 }
 
-/** 用用户凭据派生 KEK 并包裹 DEK（凭据先规范化）。 */
-function wrapSecretDek(dek: Buffer, secret: string, kind: 'password' | 'recovery'): Envelope {
-  return wrapSecretDek(dek, kind === 'recovery' ? recoveryToSecret(secret) : secret, kind);
-}
-
-export async function unlockVault(dir: string, password: string, existingToken?: string): Promise<{ token: string }> {
+export async function unlockVault(
+  dir: string,
+  password: string,
+  existingToken?: string,
+): Promise<{ token: string }> {
   checkRateLimit();
-  const meta = await requireMeta(dir);
-  let dek: Buffer;
-  try {
-    dek = unwrapEnvelope(meta.envelopes.password, password, 'password');
-  } catch (error) {
+  const files = await scanEmbeddedFiles(dir);
+  const candidates: Array<{ vid: string; env: VaultEnv }> = [];
+  const seen = new Set<string>();
+  for (const group of collectGroups(files)) {
+    seen.add(group.vid);
+    candidates.push({ vid: group.vid, env: group.env });
+  }
+  const pending = pendingFor(dir);
+  if (pending && !seen.has(pending.vid)) {
+    seen.add(pending.vid);
+    candidates.push({ vid: pending.vid, env: pending.env });
+  }
+  if (files.length === 0) {
+    const meta = await readMeta(dir);
+    if (meta && !seen.has(meta.vaultId)) {
+      candidates.push({ vid: meta.vaultId, env: meta.envelopes });
+    }
+  }
+  if (candidates.length === 0) throw new VaultError(404, '保险箱尚未创建');
+
+  const deks = new Map<string, Buffer>();
+  let primaryVid: string | null = null;
+  for (const candidate of candidates) {
+    try {
+      const dek = unwrapEnvelope(candidate.env.password, password, 'password');
+      deks.set(candidate.vid, dek);
+      if (!primaryVid) primaryVid = candidate.vid;
+    } catch {
+      /* 尝试下一个保险箱信封 */
+    }
+  }
+  if (!primaryVid) {
     recordFailure();
-    throw error;
+    throw new VaultError(400, '密码不正确');
   }
   clearFailures();
   if (existingToken) sessions.delete(existingToken);
-  const token = createSession(dir, meta, dek);
+  const token = createSession(dir, deks, primaryVid);
   return { token };
 }
 
@@ -670,93 +889,140 @@ export async function lockVault(token: string | undefined): Promise<void> {
   dropSession(token);
 }
 
+/**
+ * 校验口令并返回匹配的保险箱目标（可能命中目录内多个 vid，例如同口令的多个保险箱）。
+ * 仅使用内嵌信封（或尚未落盘的 pending / 旧元数据）。
+ */
+async function verifyPasswordTargets(dir: string, password: string): Promise<MatchedTarget[]> {
+  checkRateLimit();
+  const files = await scanEmbeddedFiles(dir);
+  const matches: MatchedTarget[] = [];
+  for (const group of collectGroups(files)) {
+    try {
+      const dek = unwrapEnvelope(group.env.password, password, 'password');
+      matches.push({ vid: group.vid, dek, env: group.env, files: group.files });
+    } catch {
+      /* 不匹配 */
+    }
+  }
+  const pending = pendingFor(dir);
+  if (pending && !matches.some((item) => item.vid === pending.vid)) {
+    try {
+      const dek = unwrapEnvelope(pending.env.password, password, 'password');
+      matches.push({ vid: pending.vid, dek, env: pending.env, pending });
+    } catch {
+      /* 不匹配 */
+    }
+  }
+  if (matches.length === 0 && files.length === 0) {
+    const meta = await readMeta(dir);
+    if (meta) {
+      try {
+        const dek = unwrapEnvelope(meta.envelopes.password, password, 'password');
+        matches.push({ vid: meta.vaultId, dek, env: meta.envelopes, meta });
+      } catch {
+        /* 不匹配 */
+      }
+    }
+  }
+  if (matches.length === 0) {
+    recordFailure();
+    throw new VaultError(400, '密码不正确');
+  }
+  clearFailures();
+  return matches;
+}
+
+async function applyTargetEnv(
+  dir: string,
+  target: MatchedTarget,
+  env: VaultEnv,
+): Promise<void> {
+  if (target.files && target.files.length > 0) {
+    for (const file of target.files) {
+      const text = renderVaultFile({ ...file.parsed, env });
+      await writeFileAtomic(path.join(dir, file.fileName), text);
+    }
+    return;
+  }
+  if (target.pending) {
+    setPending(dir, target.pending.vid, env);
+    target.pending.env = env;
+    return;
+  }
+  if (target.meta) {
+    target.meta.envelopes = {
+      password: env.password,
+      ...(env.recovery ? { recovery: env.recovery } : {}),
+    };
+    await writeMeta(dir, target.meta);
+  }
+}
+
 export async function changePassword(
   dir: string,
-  token: string | undefined,
+  _token: string | undefined,
   currentPassword: string,
   newPassword: string,
 ): Promise<void> {
   if (!newPassword || !newPassword.trim()) throw new VaultError(400, '新密码不能为空');
-  const meta = await requireMeta(dir);
-  const session = requireSession(token, dir, meta);
-  checkRateLimit();
-  try {
-    verifyPassword(meta, currentPassword, session.dek);
-  } catch (error) {
-    recordFailure();
-    throw error;
+  const targets = await verifyPasswordTargets(dir, currentPassword);
+  for (const target of targets) {
+    const env: VaultEnv = {
+      password: wrapSecretDek(target.dek, newPassword, 'password'),
+      ...(target.env.recovery ? { recovery: target.env.recovery } : {}),
+    };
+    await applyTargetEnv(dir, target, env);
   }
-  clearFailures();
-  meta.envelopes.password = wrapSecretDek(session.dek, newPassword, 'password');
-  await writeMeta(dir, meta);
 }
 
 export async function enableRecovery(
   dir: string,
-  token: string | undefined,
+  _token: string | undefined,
   password: string,
 ): Promise<{ recoveryKey: string }> {
-  const meta = await requireMeta(dir);
-  const session = requireSession(token, dir, meta);
-  checkRateLimit();
-  try {
-    verifyPassword(meta, password, session.dek);
-  } catch (error) {
-    recordFailure();
-    throw error;
-  }
-  clearFailures();
-  if (meta.envelopes.recovery) throw new VaultError(409, '恢复密钥已启用，如需更换请使用重新生成');
+  const targets = await verifyPasswordTargets(dir, password);
+  const target = targets[0];
+  if (target.env.recovery) throw new VaultError(409, '恢复密钥已启用，如需更换请使用重新生成');
   const recoveryKey = generateRecoveryKey();
-  meta.envelopes.recovery = wrapSecretDek(session.dek, recoveryKey, 'recovery');
-  await writeMeta(dir, meta);
+  const env: VaultEnv = {
+    password: target.env.password,
+    recovery: wrapSecretDek(target.dek, recoveryKey, 'recovery'),
+  };
+  await applyTargetEnv(dir, target, env);
   return { recoveryKey };
 }
 
 export async function regenerateRecovery(
   dir: string,
-  token: string | undefined,
+  _token: string | undefined,
   password: string,
 ): Promise<{ recoveryKey: string }> {
-  const meta = await requireMeta(dir);
-  const session = requireSession(token, dir, meta);
-  checkRateLimit();
-  try {
-    verifyPassword(meta, password, session.dek);
-  } catch (error) {
-    recordFailure();
-    throw error;
-  }
-  clearFailures();
+  const targets = await verifyPasswordTargets(dir, password);
+  const target = targets[0];
   const recoveryKey = generateRecoveryKey();
-  meta.envelopes.recovery = wrapSecretDek(session.dek, recoveryKey, 'recovery');
-  await writeMeta(dir, meta);
+  const env: VaultEnv = {
+    password: target.env.password,
+    recovery: wrapSecretDek(target.dek, recoveryKey, 'recovery'),
+  };
+  await applyTargetEnv(dir, target, env);
   return { recoveryKey };
 }
 
 export async function disableRecovery(
   dir: string,
-  token: string | undefined,
+  _token: string | undefined,
   password: string,
 ): Promise<void> {
-  const meta = await requireMeta(dir);
-  const session = requireSession(token, dir, meta);
-  checkRateLimit();
-  try {
-    verifyPassword(meta, password, session.dek);
-  } catch (error) {
-    recordFailure();
-    throw error;
-  }
-  clearFailures();
-  if (!meta.envelopes.recovery) throw new VaultError(400, '尚未启用恢复密钥');
-  delete meta.envelopes.recovery;
-  await writeMeta(dir, meta);
+  const targets = await verifyPasswordTargets(dir, password);
+  const target = targets[0];
+  if (!target.env.recovery) throw new VaultError(400, '尚未启用恢复密钥');
+  await applyTargetEnv(dir, target, { password: target.env.password });
 }
 
 /**
- * 用恢复密钥重置密码：轮换 DEK → 重加密全部资料 → 替换口令信封；
- * 若原本启用了恢复密钥，同时生成并返回新的恢复密钥（旧的随即失效）。
+ * 用恢复密钥重置密码：轮换 DEK → 重加密该保险箱全部资料 → 更新内嵌信封；
+ * 同时生成并返回新的恢复密钥（旧的随即失效）。
  */
 export async function resetWithRecovery(
   dir: string,
@@ -765,52 +1031,89 @@ export async function resetWithRecovery(
 ): Promise<{ token: string; recoveryKey?: string }> {
   if (!newPassword || !newPassword.trim()) throw new VaultError(400, '新密码不能为空');
   checkRateLimit();
-  const meta = await requireMeta(dir);
-  if (!meta.envelopes.recovery) throw new VaultError(400, '未启用恢复密钥，无法重置');
   const recoveryKey = recoveryToSecret(recoveryKeyInput);
-  let oldDek: Buffer;
-  try {
-    oldDek = unwrapEnvelope(meta.envelopes.recovery, recoveryKey, 'recovery');
-  } catch (error) {
+  const files = await scanEmbeddedFiles(dir);
+  let sawRecovery = false;
+  let target: MatchedTarget | null = null;
+
+  for (const group of collectGroups(files)) {
+    if (!group.env.recovery) continue;
+    sawRecovery = true;
+    try {
+      const dek = unwrapEnvelope(group.env.recovery, recoveryKey, 'recovery');
+      target = { vid: group.vid, dek, env: group.env, files: group.files };
+      break;
+    } catch {
+      /* 尝试下一个 */
+    }
+  }
+  if (!target) {
+    const pending = pendingFor(dir);
+    if (pending?.env.recovery) {
+      sawRecovery = true;
+      try {
+        const dek = unwrapEnvelope(pending.env.recovery, recoveryKey, 'recovery');
+        target = { vid: pending.vid, dek, env: pending.env, pending };
+      } catch {
+        /* 不匹配 */
+      }
+    }
+  }
+  if (!target && files.length === 0) {
+    const meta = await readMeta(dir);
+    if (meta?.envelopes.recovery) {
+      sawRecovery = true;
+      try {
+        const dek = unwrapEnvelope(meta.envelopes.recovery, recoveryKey, 'recovery');
+        target = { vid: meta.vaultId, dek, env: meta.envelopes, meta };
+      } catch {
+        /* 不匹配 */
+      }
+    }
+  }
+  if (!target) {
+    if (!sawRecovery) throw new VaultError(400, '未启用恢复密钥，无法重置');
     recordFailure();
-    throw error;
+    throw new VaultError(400, '恢复密钥不正确');
   }
   clearFailures();
 
-  const files = await scanVaultFiles(dir);
-  const plain: Array<{ fileName: string; fid: string; content: string }> = [];
-  for (const file of files) {
-    if (file.parsed.vid !== meta.vaultId) continue;
-    plain.push({
-      fileName: file.fileName,
-      fid: file.parsed.fid,
-      content: decryptContent(oldDek, file.parsed),
-    });
+  const vid = target.vid;
+  const plaintexts: Array<{ file: VaultFileEntry; content: string }> = [];
+  if (target.files) {
+    for (const file of target.files) {
+      plaintexts.push({ file, content: decryptContent(target.dek, file.parsed) });
+    }
   }
-
   const newDek = crypto.randomBytes(32);
-  for (const item of plain) {
-    const encrypted = encryptContent(newDek, meta.vaultId, item.fid, item.content);
+  const newRecoveryKey = generateRecoveryKey();
+  const newEnv: VaultEnv = {
+    password: wrapSecretDek(newDek, newPassword, 'password'),
+    recovery: wrapSecretDek(newDek, newRecoveryKey, 'recovery'),
+  };
+  for (const item of plaintexts) {
+    const encrypted = encryptContent(newDek, vid, item.file.parsed.fid, item.content);
     const text = renderVaultFile({
-      vid: meta.vaultId,
-      fid: item.fid,
+      vid,
+      fid: item.file.parsed.fid,
       nonce: encrypted.nonce,
       data: encrypted.data,
+      env: newEnv,
+      ...(typeof item.file.parsed.ord === 'number' ? { ord: item.file.parsed.ord } : {}),
     });
-    await writeFileAtomic(path.join(dir, item.fileName), text);
+    await writeFileAtomic(path.join(dir, item.file.fileName), text);
   }
-
-  meta.envelopes.password = wrapSecretDek(newDek, newPassword, 'password');
-  let newRecoveryKey: string | undefined;
-  const hadRecovery = !!meta.envelopes.recovery;
-  if (hadRecovery) {
-    newRecoveryKey = generateRecoveryKey();
-    meta.envelopes.recovery = wrapSecretDek(newDek, newRecoveryKey, 'recovery');
+  if (target.pending) {
+    setPending(dir, vid, newEnv);
+    target.pending.env = newEnv;
   }
-  await writeMeta(dir, meta);
-  clearVaultSessions();
-  const token = createSession(dir, meta, newDek);
-  return { token, ...(newRecoveryKey ? { recoveryKey: newRecoveryKey } : {}) };
+  if (target.meta) {
+    target.meta.envelopes = { password: newEnv.password, recovery: newEnv.recovery };
+    await writeMeta(dir, target.meta);
+  }
+  dropDirSessions(dir);
+  const token = createSession(dir, new Map([[vid, newDek]]), vid);
+  return { token, recoveryKey: newRecoveryKey };
 }
 
 export async function getNote(
@@ -818,15 +1121,17 @@ export async function getNote(
   token: string | undefined,
   fid: string,
 ): Promise<{ id: string; title: string; content: string; updatedAt: string }> {
-  const meta = await requireMeta(dir);
-  const session = requireSession(token, dir, meta);
+  const session = requireSession(token, dir);
   const hit = await findNoteFile(dir, fid);
-  if (hit.parsed.vid !== meta.vaultId) throw new VaultError(404, '资料不存在或已被删除');
+  const dek = session.deks.get(hit.parsed.vid);
+  if (!dek) {
+    throw new VaultError(400, '该资料由其他口令加密，无法用当前口令打开');
+  }
   const stat = await fs.stat(path.join(dir, hit.fileName)).catch(() => null);
   return {
     id: hit.parsed.fid,
     title: titleFromFileName(hit.fileName),
-    content: decryptContent(session.dek, hit.parsed),
+    content: decryptContent(dek, hit.parsed),
     updatedAt: stat ? stat.mtime.toISOString() : new Date().toISOString(),
   };
 }
@@ -837,19 +1142,44 @@ export async function createNote(
   titleInput: unknown,
   content: string,
 ): Promise<VaultNoteSummary> {
-  const meta = await requireMeta(dir);
-  const session = requireSession(token, dir, meta);
+  const session = requireSession(token, dir);
+  const files = await scanEmbeddedFiles(dir);
+  const vid = session.primaryVid;
+  const dek = session.deks.get(vid);
+  let env: VaultEnv | undefined;
+  const source = files.find((file) => file.parsed.vid === vid);
+  if (source) env = source.parsed.env;
+  if (!env) {
+    const pending = pendingFor(dir);
+    if (pending && pending.vid === vid) env = pending.env;
+  }
+  if (!env) {
+    const meta = await readMeta(dir);
+    if (meta && meta.vaultId === vid) env = meta.envelopes;
+  }
+  if (!dek || !env) {
+    throw new VaultError(401, '保险箱已锁定，请重新输入密码');
+  }
+
   const title = sanitizeTitle(titleInput);
   const fileName = await uniqueFileName(dir, title);
   const fid = crypto.randomUUID();
-  const encrypted = encryptContent(session.dek, meta.vaultId, fid, content ?? '');
+  const encrypted = encryptContent(dek, vid, fid, content ?? '');
+  const ordinals = files.map((file) => file.parsed.ord).filter((v): v is number => typeof v === 'number');
+  const ord = ordinals.length === 0 ? files.length : Math.max(...ordinals) + 1;
   const text = renderVaultFile({
-    vid: meta.vaultId,
+    vid,
     fid,
     nonce: encrypted.nonce,
     data: encrypted.data,
+    env,
+    ord,
   });
   await writeFileAtomic(path.join(dir, fileName), text);
+  clearPending(dir);
+  if (await readMeta(dir)) {
+    await fs.unlink(metaFilePath(dir)).catch(() => undefined);
+  }
   const stat = await fs.stat(path.join(dir, fileName));
   return {
     id: fid,
@@ -866,16 +1196,20 @@ export async function updateNote(
   fid: string,
   content: string,
 ): Promise<{ updatedAt: string }> {
-  const meta = await requireMeta(dir);
-  const session = requireSession(token, dir, meta);
+  const session = requireSession(token, dir);
   const hit = await findNoteFile(dir, fid);
-  if (hit.parsed.vid !== meta.vaultId) throw new VaultError(404, '资料不存在或已被删除');
-  const encrypted = encryptContent(session.dek, meta.vaultId, fid, content ?? '');
+  const dek = session.deks.get(hit.parsed.vid);
+  if (!dek) {
+    throw new VaultError(400, '该资料由其他口令加密，无法用当前口令保存');
+  }
+  const encrypted = encryptContent(dek, hit.parsed.vid, fid, content ?? '');
   const text = renderVaultFile({
-    vid: meta.vaultId,
+    vid: hit.parsed.vid,
     fid,
     nonce: encrypted.nonce,
     data: encrypted.data,
+    env: hit.parsed.env,
+    ...(typeof hit.parsed.ord === 'number' ? { ord: hit.parsed.ord } : {}),
   });
   await writeFileAtomic(path.join(dir, hit.fileName), text);
   const stat = await fs.stat(path.join(dir, hit.fileName));
@@ -888,8 +1222,7 @@ export async function renameNote(
   fid: string,
   titleInput: unknown,
 ): Promise<VaultNoteSummary> {
-  const meta = await requireMeta(dir);
-  requireSession(token, dir, meta);
+  requireSession(token, dir);
   const hit = await findNoteFile(dir, fid);
   const title = sanitizeTitle(titleInput);
   const target = await uniqueFileName(dir, title, hit.fileName);
@@ -911,33 +1244,20 @@ export async function deleteNote(
   token: string | undefined,
   fid: string,
 ): Promise<void> {
-  const meta = await requireMeta(dir);
-  requireSession(token, dir, meta);
+  requireSession(token, dir);
   const hit = await findNoteFile(dir, fid);
   await fs.unlink(path.join(dir, hit.fileName));
 }
 
-/** 导出单个自包含 `.md`：内嵌口令/恢复信封副本，可在别的机器单独解密。 */
+/** 导出自包含 md：全内嵌模式下文件本身即自包含，直接返回原文件内容。 */
 export async function exportSelfContained(
   dir: string,
   token: string | undefined,
   fid: string,
 ): Promise<{ fileName: string; content: string }> {
-  const meta = await requireMeta(dir);
-  requireSession(token, dir, meta);
+  requireSession(token, dir);
   const hit = await findNoteFile(dir, fid);
-  const env: { password: Envelope; recovery?: Envelope } = {
-    password: meta.envelopes.password,
-    ...(meta.envelopes.recovery ? { recovery: meta.envelopes.recovery } : {}),
-  };
-  const content = renderVaultFile({
-    vid: hit.parsed.vid,
-    fid: hit.parsed.fid,
-    nonce: hit.parsed.nonce,
-    data: hit.parsed.data,
-    env,
-  });
-  return { fileName: hit.fileName, content };
+  return { fileName: hit.fileName, content: hit.raw };
 }
 
 /** 解密一个自包含单文件（口令或恢复密钥均可尝试）。 */
@@ -986,8 +1306,7 @@ export async function importSelfContained(
   token: string | undefined,
   input: { fileName?: string; content: string; secret: string },
 ): Promise<VaultNoteSummary> {
-  const meta = await requireMeta(dir);
-  requireSession(token, dir, meta);
+  requireSession(token, dir);
   const decrypted = await decryptSelfContained(input.content, input.secret);
   const baseTitle = input.fileName
     ? titleFromFileName(path.basename(input.fileName))
@@ -996,21 +1315,26 @@ export async function importSelfContained(
 }
 
 // ---------------------------------------------------------------------------
-// 目录迁移
+// 目录迁移 / 检查
 // ---------------------------------------------------------------------------
 
 /**
- * 把当前保险箱（元数据 + 加密资料文件）迁移到目标目录。
- * 只搬运兼容文件；目标目录已有同名文件时抛出 409，避免覆盖用户数据。
+ * 把当前保险箱（所有内嵌加密 md）迁移到目标目录。
+ * 目标目录已有保险箱或同名文件时抛出 409，避免覆盖用户数据。
  */
 export async function migrateVault(fromDir: string, toDir: string): Promise<number> {
+  const files = await scanEmbeddedFiles(fromDir);
   const meta = await readMeta(fromDir);
-  if (!meta) throw new VaultError(404, '当前目录没有可迁移的保险箱');
-  if (fromDir === toDir) return 0;
+  const pending = pendingFor(fromDir);
+  if (files.length === 0 && !meta && !pending) {
+    throw new VaultError(404, '当前目录没有可迁移的保险箱');
+  }
+  if (path.resolve(fromDir) === path.resolve(toDir)) return 0;
   await fs.mkdir(toDir, { recursive: true });
-  if (await readMeta(toDir)) throw new VaultError(409, '目标目录已存在保险箱，不能迁移覆盖');
-  const files = await scanVaultFiles(fromDir);
-  const moving = [META_FILE, ...files.map((file) => file.fileName)];
+  if (await dirHasVault(toDir)) {
+    throw new VaultError(409, '目标目录已存在保险箱，不能迁移覆盖');
+  }
+  const moving = [...(meta ? [META_FILE] : []), ...files.map((file) => file.fileName)];
   for (const name of moving) {
     const exists = await fs
       .stat(path.join(toDir, name))
@@ -1029,10 +1353,29 @@ export async function migrateVault(fromDir: string, toDir: string): Promise<numb
       await fs.unlink(source);
     }
   }
-  clearVaultSessions();
+  if (pending) {
+    clearPending(fromDir);
+    setPending(toDir, pending.vid, pending.env);
+  }
+  dropDirSessions(fromDir);
+  dropDirSessions(toDir);
   return files.length;
 }
 
+export async function inspectVaultDir(dir: string): Promise<'compatible' | 'empty' | 'nonempty'> {
+  if (await readMeta(dir).catch(() => null)) return 'compatible';
+  const parsed = await scanParsedFiles(dir).catch(() => []);
+  if (parsed.some((file) => normalizeEnv(file.parsed.env) !== null)) return 'compatible';
+  let entries: string[];
+  try {
+    entries = await fs.readdir(dir);
+  } catch {
+    return 'empty';
+  }
+  const visible = entries.filter((name) => !name.startsWith('.'));
+  return visible.length === 0 ? 'empty' : 'nonempty';
+}
+
 export function listVaultMetaFiles(dir: string): Promise<string[]> {
-  return scanVaultFiles(dir).then((files) => files.map((file) => file.fileName));
+  return scanEmbeddedFiles(dir).then((files) => files.map((file) => file.fileName));
 }

@@ -154,12 +154,16 @@ export interface VaultSettings {
   dir: string;
 }
 
+import { DEFAULT_IMA, normalizeImaSettings, type ImaSettings } from './ima';
+
 export interface AppSettings {
   appearance: AppearanceSettings;
   brand: BrandSettings;
   /** User-defined project statuses (name + colour + order). */
   statuses: ProjectStatusDef[];
   vault: VaultSettings;
+  /** 腾讯 ima 知识库同步配置。 */
+  ima: ImaSettings;
 }
 
 export const BRAND_ACCENT = '#2563eb';
@@ -277,6 +281,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   brand: { ...DEFAULT_BRAND },
   statuses: DEFAULT_PROJECT_STATUSES.map((status) => ({ ...status })),
   vault: { ...DEFAULT_VAULT },
+  ima: { ...DEFAULT_IMA },
 };
 
 export function normalizeVaultSettings(value: unknown): VaultSettings {
@@ -480,6 +485,7 @@ export function normalizeSettings(value: unknown): AppSettings {
     brand: normalizeBrand(raw.brand),
     statuses: normalizeProjectStatuses(raw.statuses),
     vault: normalizeVaultSettings(raw.vault),
+    ima: normalizeImaSettings(raw.ima),
   };
 }
 
