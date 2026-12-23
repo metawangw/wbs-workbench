@@ -1,0 +1,1821 @@
+import { create } from 'zustand';
+import {
+  collectStats,
+  findTask,
+  isFocused,
+  isLockedProjectStatus,
+  isProjectPageKey,
+  isTerminatedTask,
+  type ProjectDetail,
+  type ProjectSummary,
+  type TaskFields,
+  type TaskStatus,
+} from '@wbs/shared';
+import { api, setVaultToken, type VaultNoteSummary } from './api';
+import {
+  DEFAULT_APPEARANCE,
+  DEFAULT_BRAND,
+  cacheSettings,
+  loadAppearance,
+  loadBrand,
+  loadIma,
+  loadStatuses,
+  loadTaskStatuses,
+  loadVault,
+  saveAppearance,
+  saveBrand,
+  saveIma,
+  saveStatuses,
+  saveTaskStatuses,
+  saveVault,
+  normalizeProjectStatuses,
+  normalizeSettings,
+  normalizeTaskStatuses,
+  type AppearanceSettings,
+  type AppSettings,
+  type BrandSettings,
+  type ImaSettings,
+  type ProjectStatusDef,
+  type TaskStatusDef,
+  type VaultSettings,
+} from './lib/settings';
+import {
+  DEFAULT_FILTERS,
+  DEFAULT_TASK_TYPES,
+  collectExpandableIds,
+  type Filters,
+  type TaskTypeFilter,
+} from './lib/filters';
+import {
+  loadListColumns,
+  normalizeListColumns,
+  saveListColumns,
+  type ListColumnKey,
+  type ListColumns,
+} from './lib/columns';
+
+export type ViewMode = 'board' | 'list' | 'gantt' | 'detail';
+
+/** 「详情」子项列表的保存入参：带 id 是已有子项，不带 id 由服务端生成新 id。 */
+export interface DetailPageInput {
+  id?: string;
+  title: string;
+}
+export type PageMode = 'overview' | 'project' | 'vault';
+/** 项目总览的两种内容：今日关注 / 历史快讯（互斥单选，顶栏与总览页共用）。 */
+export type OverviewTab = 'focus' | 'projects';
+
+const OVERVIEW_TAB_KEY = 'wbs.overviewTab';
+
+function loadOverviewTab(): OverviewTab | null {
+  try {
+    const saved = localStorage.getItem(OVERVIEW_TAB_KEY);
+    if (saved === 'focus' || saved === 'projects') return saved;
+  } catch {
+    /* storage may be unavailable */
+  }
+  return null;
+}
+
+/** 未手动切换过时：有标记就默认看今日关注，否则看历史快讯（项目列表）。 */
+export function resolveOverviewTab(
+  tab: OverviewTab | null,
+  focusCount: number,
+): OverviewTab {
+  return tab ?? (focusCount > 0 ? 'focus' : 'projects');
+}
+/** How the desktop sidebar occupies space: pinned, manually collapsed or auto-hide. */
+export type SidebarMode = 'pin' | 'collapse' | 'autohide';
+
+interface CreateDraft {
+  open: boolean;
+  parentId: string | null;
+  /** Section to place a new root task into ('' = ungrouped). */
+  section?: string;
+}
+
+interface AppState {
+  page: PageMode;
+  projects: ProjectSummary[];
+  folders: string[];
+  activeId: string | null;
+  project: ProjectDetail | null;
+  dataDir: string;
+  builtAt?: string;
+  sidebarCollapsed: boolean;
+  /** True when the sidebar is hidden and slides out on left-edge hover. */
+  sidebarAutoHide: boolean;
+  /** Desktop sidebar width in px (draggable, persisted). */
+  sidebarWidth: number;
+  projectDetailOpen: boolean;
+  projectDetailId: string | null;
+  loadingProjects: boolean;
+  loadingProject: boolean;
+  error: string | null;
+  view: ViewMode;
+  /** 项目「详情」当前选中的子项：'overview' 为总览，其余为子项 id。 */
+  detailTab: string;
+  /** 看板参与分类的任务类型（普通 / 标题 / 版本）。 */
+  boardTypes: TaskTypeFilter;
+  /** 列表视图的可选列显隐（任务列恒显示）。 */
+  listColumns: ListColumns;
+  /** 列表视图各列的拖拽宽度（基准字号下的 px）。 */
+  filters: Filters;
+  collapsed: Record<string, boolean>;
+  /** 列表分组的展开/收起状态（跨视图共享，供 n 快捷键选目标分组）。 */
+  collapsedGroups: Record<string, boolean>;
+  drawerTaskId: string | null;
+  createDraft: CreateDraft;
+  newProjectOpen: boolean;
+  /** Folder preselected when opening the new-project modal from a folder. */
+  newProjectFolder: string;
+  newFolderOpen: boolean;
+  projectEditOpen: boolean;
+  /** True when the Topbar "新建分组" button has been clicked. */
+  sectionModalOpen: boolean;
+  /** Obsidian-style settings dialog. */
+  settingsOpen: boolean;
+  appearance: AppearanceSettings;
+  brand: BrandSettings;
+  /** User-defined project statuses (name + colour + order). */
+  statuses: ProjectStatusDef[];
+  /** 任务三态的图标与颜色（随设置持久化）。 */
+  taskStatuses: TaskStatusDef[];
+  /** 安全堡垒开关与目录设置（随设置持久化）。 */
+  vault: VaultSettings;
+  /** 腾讯 ima 知识库同步设置（随设置持久化）。 */
+  ima: ImaSettings;
+  vaultDir: string;
+  vaultDefaultDir: string;
+  vaultInitialized: boolean;
+  vaultUnlocked: boolean;
+  vaultRecoveryEnabled: boolean;
+  vaultNotes: VaultNoteSummary[];
+  /** 安全堡垒文件夹（相对路径，含尚未放入资料的文件夹）。 */
+  vaultFolders: string[];
+  vaultActiveNoteId: string | null;
+  /** 最近一次打开过的安全堡垒资料（持久化；锁定后仍保留，供 v 快捷键返回）。 */
+  vaultLastNoteId: string | null;
+  vaultLoading: boolean;
+  /** 一次性信号：侧边栏点击「新建资料」后让安全堡垒页面打开新建弹窗（展示后即清除）。 */
+  vaultPendingNew: { folder: string } | null;
+  /** 当前资料编辑态（顶栏按钮与资料页共用）。 */
+  vaultEditing: boolean;
+  vaultNoteId: string | null;
+  vaultNoteContent: string;
+  vaultNoteSaved: string;
+  vaultNoteLoading: boolean;
+  vaultNoteSaving: boolean;
+  /** 编辑态是否隐藏源码：默认 true，图片折叠为卡片且颜色直接渲染；false 时展开完整 Markdown 源码（顶栏「展开源码/隐藏源码」共用）。 */
+  vaultImageFolded: boolean;
+  /** 顶栏「插入图片」按钮触发隐藏文件选择框的递增信号。 */
+  vaultInsertImagesTick: number;
+  /** 顶栏「展开源码/隐藏源码」按钮触发实际转换的递增信号。 */
+  vaultToggleFoldTick: number;
+  /** 顶栏「批量替换」按钮触发展开替换面板的递增信号。 */
+  vaultReplaceTick: number;
+  /** 编辑区撤销/恢复栈状态（顶栏按钮据此禁用）。 */
+  vaultCanUndo: boolean;
+  vaultCanRedo: boolean;
+  /** 顶栏撤销/恢复按钮的递增信号。 */
+  vaultUndoTick: number;
+  vaultRedoTick: number;
+  /** 侧边栏区块展开请求（r/v 快捷键触发，Sidebar 应用后互斥折叠另一块）。 */
+  sidebarReveal: { section: 'projects' | 'vault'; tick: number } | null;
+
+  init: () => Promise<void>;
+  refreshProjects: () => Promise<void>;
+  reorderProjects: (ids: string[]) => Promise<void>;
+  moveProjectToFolder: (projectId: string, folder: string) => Promise<string>;
+  reorderFolders: (folders: string[]) => Promise<void>;
+  renameFolder: (from: string, to: string) => Promise<void>;
+  deleteFolder: (folder: string) => Promise<void>;
+  refreshActive: (silent?: boolean) => Promise<void>;
+  refreshAll: () => Promise<void>;
+  selectProject: (id: string) => Promise<void>;
+  showOverview: () => void;
+  /** 项目总览当前分栏（null = 未手动切换，按有无标记自动判定）。 */
+  overviewTab: OverviewTab | null;
+  setOverviewTab: (tab: OverviewTab) => void;
+
+  setView: (view: ViewMode) => void;
+  setDetailTab: (tab: string) => void;
+  /** 保存详情某个子项的内容到项目 Markdown，并同步最新详情。 */
+  saveProjectPage: (key: string, text: string) => Promise<void>;
+  /** 保存详情子项列表（排序 / 新增 / 删除），返回最新项目详情。 */
+  saveDetailPages: (
+    pages: DetailPageInput[],
+    deleteIds?: string[],
+    showDetailOverview?: boolean,
+  ) => Promise<ProjectDetail>;
+  /** 保存里程碑关联的任务 id（写回 Front Matter 的 milestoneTasks）。 */
+  saveMilestoneTasks: (ids: string[]) => Promise<void>;
+  /** 从里程碑卡片跳到任务：切到列表、清筛选、展开树并定位高亮。 */
+  jumpToTask: (taskId: string) => void;
+  /** 刚跳转到的任务 id，列表里据此滚动并闪一下。 */
+  highlightTaskId: string | null;
+  clearTaskHighlight: () => void;
+  /** 鼠标当前停在这条任务上，且它有前置任务 —— 用来点亮它的前置。 */
+  depPeek: { src: string; deps: string[] } | null;
+  setDepPeek: (peek: { src: string; deps: string[] } | null) => void;
+  setBoardType: (key: keyof TaskTypeFilter, value: boolean) => void;
+  resetBoardTypes: () => void;
+  /** 甘特图里被手动隐藏的任务行（连带子树），切项目时清空。 */
+  ganttHidden: Record<string, true>;
+  setGanttRowsHidden: (ids: string[], hidden: boolean) => void;
+  clearGanttHidden: () => void;
+  setFilters: (patch: Partial<Filters>) => void;
+  resetFilters: () => void;
+
+  toggleCollapsed: (id: string) => void;
+  expandAll: () => void;
+  collapseAll: () => void;
+  setCollapsedIds: (ids: string[]) => void;
+  toggleCollapsedGroup: (key: string) => void;
+  resetCollapsedGroups: () => void;
+
+  openTask: (id: string) => void;
+  closeTask: () => void;
+  openCreate: (parentId?: string | null) => void;
+  openCreateInSection: (section: string) => void;
+  closeCreate: () => void;
+
+  openNewProject: (folder?: string) => void;
+  closeNewProject: () => void;
+  openNewFolder: () => void;
+  closeNewFolder: () => void;
+  openProjectEdit: () => void;
+  closeProjectEdit: () => void;
+  openNewSection: () => void;
+  closeNewSection: () => void;
+
+  toggleSidebar: () => void;
+  setSidebarMode: (mode: SidebarMode) => void;
+  setSidebarWidth: (width: number) => void;
+  setListColumn: (key: ListColumnKey, value: boolean) => void;
+  resetListColumns: () => void;
+  /** 拖动列宽；persist=false 用于拖动过程中的高频更新。 */
+  openSettings: () => void;
+  closeSettings: () => void;
+  setAppearance: (patch: Partial<AppearanceSettings>) => void;
+  setBrand: (patch: Partial<BrandSettings>) => void;
+  setStatuses: (statuses: ProjectStatusDef[]) => void;
+  setTaskStatuses: (defs: TaskStatusDef[]) => void;
+  setVault: (patch: Partial<VaultSettings>) => void;
+  setIma: (patch: Partial<ImaSettings>) => void;
+  applyRemoteSettings: (settings: AppSettings) => void;
+  openVaultPage: () => void;
+  openVaultNote: (id: string) => void;
+  /** 非安全堡垒页面按 v / 菜单「进入安全堡垒」：未解锁进解锁页，已解锁回最近资料。 */
+  enterVault: () => void;
+  requestNewVaultNote: (folder?: string) => void;
+  clearVaultNewRequest: () => void;
+  loadVaultState: () => Promise<void>;
+  markVaultLocked: () => void;
+  vaultSetup: (password: string, enableRecovery: boolean) => Promise<{ recoveryKey?: string }>;
+  vaultUnlock: (password: string) => Promise<void>;
+  vaultLock: () => Promise<void>;
+  vaultReset: (recoveryKey: string, newPassword: string) => Promise<{ recoveryKey?: string }>;
+  vaultCreateNote: (
+    title: string,
+    content: string,
+    folder?: string,
+  ) => Promise<VaultNoteSummary>;
+  vaultDeleteNote: (id: string) => Promise<void>;
+  reorderVaultNotes: (ids: string[]) => Promise<void>;
+  moveVaultNote: (
+    id: string,
+    folder: string,
+    target?: { id: string; position: 'before' | 'after' },
+  ) => Promise<void>;
+  createVaultFolder: (folder: string) => Promise<void>;
+  renameVaultFolder: (folder: string, name: string) => Promise<void>;
+  deleteVaultFolder: (folder: string) => Promise<void>;
+  loadVaultNote: (id: string | null) => Promise<void>;
+  beginVaultEdit: () => void;
+  setVaultNoteDraft: (text: string) => void;
+  setVaultImageFolded: (folded: boolean) => void;
+  requestVaultInsertImages: () => void;
+  requestVaultToggleImageFold: () => void;
+  requestVaultReplace: () => void;
+  requestVaultUndo: () => void;
+  requestVaultRedo: () => void;
+  setVaultHistoryFlags: (canUndo: boolean, canRedo: boolean) => void;
+  /** 让侧边栏展开指定区块并折叠另一块（r / v 快捷键调用）。 */
+  revealSidebarSection: (section: 'projects' | 'vault') => void;
+  cancelVaultEdit: () => void;
+  saveVaultNote: () => Promise<void>;
+  openProjectDetail: (id?: string) => void;
+  closeProjectDetail: () => void;
+  setDataDir: (dataDir: string) => Promise<void>;
+
+  /** Pin / unpin a task on 项目总览 → 今日关注 (writes the `focus` field). */
+  toggleFocus: (projectId: string, taskId: string, focused: boolean) => Promise<void>;
+  /** Change (or clear, with '') the sticky-note colour of a focused task. */
+  setFocusColor: (projectId: string, taskId: string, color: string) => Promise<void>;
+  /** 今日关注着重标记：写入任务的 `highlight` 字段，不改卡片顺序。 */
+  toggleHighlight: (projectId: string, taskId: string, highlighted: boolean) => Promise<void>;
+  /** Open a focused task: switch project first, then reveal the drawer. */
+  openFocusTask: (projectId: string, taskId: string) => void;
+
+  toggleDone: (node: { id: string }) => Promise<void>;
+  setTaskStatus: (node: { id: string }, status: TaskStatus) => Promise<void>;
+  saveFields: (
+    taskId: string,
+    patch: { title?: string; fields?: TaskFields },
+  ) => Promise<string>;
+  addProgress: (taskId: string, text: string, author: string) => Promise<void>;
+  updateProgress: (taskId: string, line: number, text: string) => Promise<void>;
+  createTask: (input: {
+    parentId: string | null;
+    title: string;
+    fields: TaskFields;
+  }) => Promise<string>;
+  deleteTask: (taskId: string) => Promise<void>;
+  moveTask: (
+    taskId: string,
+    targetId: string,
+    position: 'before' | 'after' | 'child',
+  ) => Promise<void>;
+  moveTaskToSection: (taskId: string, section: string) => Promise<void>;
+  createSection: (section: string) => Promise<void>;
+  renameSection: (from: string, to: string) => Promise<void>;
+  deleteSection: (section: string) => Promise<void>;
+  saveSectionDescription: (section: string, description: string) => Promise<void>;
+
+  createProject: (input: {
+    name: string;
+    code?: string;
+    status?: string;
+    folder?: string;
+  }) => Promise<string>;
+  createFolder: (folder: string) => Promise<string>;
+  updateProjectMeta: (input: {
+    name?: string;
+    code?: string;
+    status?: string;
+    description?: string;
+    tags?: string[];
+  }) => Promise<void>;
+  /** 在项目总览中直接增删某个项目的标签（不要求该项目处于选中状态）。 */
+  setProjectTags: (projectId: string, tags: string[]) => Promise<void>;
+}
+
+/** 已归档 / 已终止项目的写入守卫：除项目信息外的内容一律只读。 */
+function lockedProject(state: AppState): boolean {
+  return isLockedProjectStatus(state.project?.status);
+}
+
+function lockedProjectById(state: AppState, projectId: string): boolean {
+  if (projectId === state.activeId) return lockedProject(state);
+  return isLockedProjectStatus(
+    state.projects.find((project) => project.id === projectId)?.status,
+  );
+}
+
+let booted = false;
+let projectSeq = 0;
+let vaultNoteSeq = 0;
+
+const VAULT_NOTE_RESET = {
+  vaultEditing: false,
+  vaultNoteId: null,
+  vaultNoteContent: '',
+  vaultNoteSaved: '',
+  vaultNoteLoading: false,
+  vaultNoteSaving: false,
+  vaultCanUndo: false,
+  vaultCanRedo: false,
+} as const;
+
+const VIEW_MODES: ViewMode[] = ['board', 'list', 'gantt', 'detail'];
+
+const DETAIL_TAB_KEY = 'wbs.detailTab';
+
+function isViewMode(value: unknown): value is ViewMode {
+  return typeof value === 'string' && VIEW_MODES.includes(value as ViewMode);
+}
+
+function initialView(): ViewMode {
+  try {
+    const requested = new URLSearchParams(window.location.search).get('view');
+    // 兼容旧链接 ?view=intro 等：统一进入「详情」，子项由 initialDetailTab 定位。
+    if (isProjectPageKey(requested)) return 'detail';
+    if (isViewMode(requested)) return requested;
+    const stored = localStorage.getItem('wbs.view');
+    if (isProjectPageKey(stored)) return 'detail';
+    return isViewMode(stored) ? stored : 'board';
+  } catch {
+    return 'board';
+  }
+}
+
+function initialDetailTab(): string {
+  try {
+    const requested = new URLSearchParams(window.location.search).get('view');
+    if (isProjectPageKey(requested)) return requested;
+    return localStorage.getItem(DETAIL_TAB_KEY) || 'overview';
+  } catch {
+    return 'overview';
+  }
+}
+
+function initialSidebarCollapsed(): boolean {
+  try {
+    return localStorage.getItem('wbs.sidebarCollapsed') === '1';
+  } catch {
+    return false;
+  }
+}
+
+function initialSidebarAutoHide(): boolean {
+  try {
+    return localStorage.getItem('wbs.sidebarAutoHide') === '1';
+  } catch {
+    return false;
+  }
+}
+
+/** Sidebar width is user-resizable; keep it inside a sane band. */
+export const SIDEBAR_MIN_WIDTH = 200;
+export const SIDEBAR_MAX_WIDTH = 420;
+export const SIDEBAR_DEFAULT_WIDTH = 226;
+
+export function clampSidebarWidth(width: number): number {
+  if (!Number.isFinite(width)) return SIDEBAR_DEFAULT_WIDTH;
+  return Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, Math.round(width)));
+}
+
+function initialSidebarWidth(): number {
+  try {
+    const stored = Number(localStorage.getItem('wbs.sidebarWidth'));
+    return stored ? clampSidebarWidth(stored) : SIDEBAR_DEFAULT_WIDTH;
+  } catch {
+    return SIDEBAR_DEFAULT_WIDTH;
+  }
+}
+
+const BOARD_TYPES_KEY = 'wbs.boardTypes';
+
+function initialBoardTypes(): TaskTypeFilter {
+  try {
+    const raw = localStorage.getItem(BOARD_TYPES_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<TaskTypeFilter>;
+      return {
+        plain: parsed.plain !== false,
+        title: parsed.title !== false,
+        version: parsed.version !== false,
+        versionChildren: parsed.versionChildren !== false,
+      };
+    }
+    // 旧版本只存了「是否含标题类型」，迁移成完整的三类开关。
+    if (localStorage.getItem('wbs.boardTitles') === '0') {
+      return { ...DEFAULT_TASK_TYPES, title: false };
+    }
+    return { ...DEFAULT_TASK_TYPES };
+  } catch {
+    return { ...DEFAULT_TASK_TYPES };
+  }
+}
+
+function syncPageUrl(projectId: string | null, page: PageMode): void {
+  try {
+    const url = new URL(window.location.href);
+    if (projectId) {
+      url.searchParams.set('project', projectId);
+      url.searchParams.delete('page');
+    } else {
+      url.searchParams.delete('project');
+      url.searchParams.delete('task');
+      if (page === 'overview') url.searchParams.set('page', 'overview');
+      else if (page === 'vault') url.searchParams.set('page', 'vault');
+      else url.searchParams.delete('page');
+    }
+    window.history.replaceState(null, '', url);
+  } catch {
+    /* ignore */
+  }
+}
+
+const VAULT_TOKEN_KEY = 'wbs.vault.token';
+const VAULT_LAST_NOTE_KEY = 'wbs.vault.lastNote';
+
+function readVaultToken(): string {
+  try {
+    return window.sessionStorage.getItem(VAULT_TOKEN_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function writeVaultToken(token: string | null): void {
+  try {
+    if (token) window.sessionStorage.setItem(VAULT_TOKEN_KEY, token);
+    else window.sessionStorage.removeItem(VAULT_TOKEN_KEY);
+  } catch {
+    /* sessionStorage 不可用时仅保留内存令牌 */
+  }
+  setVaultToken(token);
+}
+
+function readLastVaultNoteId(): string | null {
+  try {
+    return window.localStorage.getItem(VAULT_LAST_NOTE_KEY) || null;
+  } catch {
+    return null;
+  }
+}
+
+function writeLastVaultNoteId(id: string | null): void {
+  try {
+    if (id) window.localStorage.setItem(VAULT_LAST_NOTE_KEY, id);
+    else window.localStorage.removeItem(VAULT_LAST_NOTE_KEY);
+  } catch {
+    /* localStorage 不可用时仅保留内存记录 */
+  }
+}
+
+export const useStore = create<AppState>((set, get) => ({
+  page: 'overview',
+  projects: [],
+  folders: [],
+  activeId: null,
+  project: null,
+  dataDir: '',
+  builtAt: undefined,
+  sidebarCollapsed: initialSidebarCollapsed(),
+  sidebarAutoHide: initialSidebarAutoHide(),
+  sidebarWidth: initialSidebarWidth(),
+  projectDetailOpen: false,
+  projectDetailId: null,
+  loadingProjects: true,
+  loadingProject: false,
+  error: null,
+  view: initialView(),
+  detailTab: initialDetailTab(),
+  boardTypes: initialBoardTypes(),
+  ganttHidden: {},
+  listColumns: loadListColumns(),
+  filters: { ...DEFAULT_FILTERS },
+  collapsed: {},
+  collapsedGroups: {},
+  highlightTaskId: null,
+  depPeek: null,
+  drawerTaskId: null,
+  createDraft: { open: false, parentId: null },
+  newProjectOpen: false,
+  newProjectFolder: '',
+  newFolderOpen: false,
+  projectEditOpen: false,
+  sectionModalOpen: false,
+  settingsOpen: false,
+  appearance: loadAppearance(),
+  brand: loadBrand(),
+  statuses: loadStatuses(),
+  taskStatuses: loadTaskStatuses(),
+  vault: loadVault(),
+  ima: loadIma(),
+  vaultDir: '',
+  vaultDefaultDir: '',
+  vaultInitialized: false,
+  vaultUnlocked: false,
+  vaultRecoveryEnabled: false,
+  vaultNotes: [],
+  vaultFolders: [],
+  vaultActiveNoteId: null,
+  vaultLastNoteId: readLastVaultNoteId(),
+  vaultLoading: false,
+  vaultPendingNew: null,
+  vaultImageFolded: true,
+  vaultInsertImagesTick: 0,
+  vaultToggleFoldTick: 0,
+  vaultReplaceTick: 0,
+  vaultUndoTick: 0,
+  vaultRedoTick: 0,
+  sidebarReveal: null,
+  overviewTab: loadOverviewTab(),
+  ...VAULT_NOTE_RESET,
+
+  init: async () => {
+    if (booted) return;
+    booted = true;
+    set({ loadingProjects: true, error: null });
+    setVaultToken(readVaultToken());
+
+    try {
+      const [projects, folders, config] = await Promise.all([
+        api.listProjects(),
+        api.listFolders(),
+        api.config(),
+      ]);
+      set({
+        projects,
+        folders,
+        dataDir: config.dataDir,
+        builtAt: config.builtAt,
+        loadingProjects: false,
+      });
+
+      // Server config is the source of truth (shared across browsers). The
+      // localStorage cache above is only used for the very first paint.
+      if (config.settings) {
+        const serverSettings = normalizeSettings(config.settings);
+        cacheSettings(serverSettings);
+        set({
+          appearance: serverSettings.appearance,
+          brand: serverSettings.brand,
+          statuses: serverSettings.statuses,
+          taskStatuses: serverSettings.taskStatuses,
+          vault: serverSettings.vault,
+          ima: serverSettings.ima,
+        });
+      }
+
+      void get().loadVaultState();
+
+      const params = new URLSearchParams(window.location.search);
+      const requestedProject = params.get('project');
+      const requestedPage = params.get('page');
+      const projectExists =
+        requestedProject && projects.some((project) => project.id === requestedProject);
+
+      if (requestedPage === 'vault') {
+        projectSeq++;
+        set({
+          page: 'vault',
+          activeId: null,
+          project: null,
+          loadingProject: false,
+        });
+      } else if (projectExists && requestedPage !== 'overview') {
+        await get().selectProject(requestedProject!);
+      } else {
+        projectSeq++;
+        set({
+          page: 'overview',
+          activeId: null,
+          project: null,
+          loadingProject: false,
+        });
+      }
+    } catch (error) {
+      booted = false;
+      set({
+        loadingProjects: false,
+        loadingProject: false,
+        error: (error as Error).message,
+      });
+    }
+  },
+
+  refreshProjects: async () => {
+    try {
+      const [projects, folders] = await Promise.all([
+        api.listProjects(),
+        api.listFolders(),
+      ]);
+      set({ projects, folders });
+
+      const { page, activeId } = get();
+      const activeExists =
+        activeId && projects.some((project) => project.id === activeId);
+
+      if (page === 'project' && (!activeId || !activeExists)) {
+        projectSeq++;
+        syncPageUrl(null, 'overview');
+        set({
+          page: 'overview',
+          activeId: null,
+          project: null,
+          loadingProject: false,
+          drawerTaskId: null,
+        });
+      }
+    } catch (error) {
+      set({ error: (error as Error).message });
+    }
+  },
+
+  refreshActive: async (silent = false) => {
+    const id = get().activeId;
+    if (!id) return;
+    const seq = ++projectSeq;
+    if (!silent) set({ loadingProject: true });
+
+    try {
+      const project = await api.getProject(id);
+      if (seq !== projectSeq || get().activeId !== id) return;
+      set({ project, loadingProject: false });
+    } catch (error) {
+      if (seq !== projectSeq || get().activeId !== id) return;
+      if (!silent) {
+        set({ loadingProject: false, error: (error as Error).message });
+      }
+    }
+  },
+
+  reorderProjects: async (ids) => {
+    await api.reorderProjects(ids);
+    await get().refreshProjects();
+  },
+
+  moveProjectToFolder: async (projectId, folder) => {
+    const result = await api.moveProject(projectId, folder);
+    const { activeId, page } = get();
+    await get().refreshProjects();
+    // Moving encodes a new relative path into the id. If the moved project was
+    // open, follow it to its new id so the view keeps working.
+    if (activeId === projectId && result.id !== projectId) {
+      syncPageUrl(result.id, page);
+      set({ activeId: result.id });
+      await get().refreshActive(true);
+    }
+    return result.id;
+  },
+
+  reorderFolders: async (folders) => {
+    const ordered = await api.reorderFolders(folders);
+    set({ folders: ordered });
+  },
+
+  renameFolder: async (from, to) => {
+    const { activeId, projects } = get();
+    const active = projects.find((project) => project.id === activeId);
+    const oldPath = active?.path ?? '';
+    const result = await api.renameFolder(from, to);
+    await get().refreshProjects();
+    set({ folders: result.folders });
+
+    // Ids encode relative paths; follow the open project to its new id.
+    if (active && (oldPath === from || oldPath.startsWith(`${from}/`))) {
+      const newPath = to + oldPath.slice(from.length);
+      const next = get().projects.find((project) => project.path === newPath);
+      if (next) {
+        syncPageUrl(next.id, 'project');
+        set({ activeId: next.id });
+        await get().refreshActive(true);
+      }
+    }
+  },
+
+  deleteFolder: async (folder) => {
+    const { activeId, projects } = get();
+    const active = projects.find((project) => project.id === activeId);
+    const oldPath = active?.path ?? '';
+    const result = await api.deleteFolder(folder);
+    await get().refreshProjects();
+    set({ folders: result.folders });
+
+    if (active && oldPath.startsWith(`${folder}/`)) {
+      const newPath = oldPath.slice(folder.length + 1);
+      const next = get().projects.find((project) => project.path === newPath);
+      if (next) {
+        syncPageUrl(next.id, 'project');
+        set({ activeId: next.id });
+        await get().refreshActive(true);
+      }
+    }
+  },
+
+  refreshAll: async () => {
+    await get().refreshProjects();
+    const { page, activeId } = get();
+    if (page === 'project' && activeId) {
+      await get().refreshActive(true);
+    } else if (page === 'vault') {
+      await get().loadVaultState();
+    }
+  },
+
+  selectProject: async (id) => {
+    const seq = ++projectSeq;
+    syncPageUrl(id, 'project');
+    set({
+      page: 'project',
+      activeId: id,
+      project: null,
+      loadingProject: true,
+      drawerTaskId: null,
+      projectEditOpen: false,
+      sectionModalOpen: false,
+      createDraft: { open: false, parentId: null },
+      ganttHidden: {},
+      error: null,
+    });
+
+    try {
+      const project = await api.getProject(id);
+      if (seq !== projectSeq || get().activeId !== id) return;
+      set({ project, loadingProject: false });
+    } catch (error) {
+      if (seq !== projectSeq || get().activeId !== id) return;
+      set({
+        project: null,
+        loadingProject: false,
+        error: (error as Error).message,
+      });
+    }
+  },
+
+  showOverview: () => {
+    projectSeq++;
+    syncPageUrl(null, 'overview');
+    set({
+      page: 'overview',
+      activeId: null,
+      project: null,
+      loadingProject: false,
+      drawerTaskId: null,
+      projectEditOpen: false,
+      sectionModalOpen: false,
+      createDraft: { open: false, parentId: null },
+      error: null,
+    });
+  },
+
+  setOverviewTab: (tab) => {
+    set({ overviewTab: tab });
+    try {
+      localStorage.setItem(OVERVIEW_TAB_KEY, tab);
+    } catch {
+      /* storage may be unavailable */
+    }
+  },
+
+  openVaultPage: () => {
+    projectSeq++;
+    syncPageUrl(null, 'vault');
+    set({
+      page: 'vault',
+      activeId: null,
+      project: null,
+      loadingProject: false,
+      drawerTaskId: null,
+      projectEditOpen: false,
+      sectionModalOpen: false,
+      createDraft: { open: false, parentId: null },
+      vaultPendingNew: null,
+      error: null,
+    });
+    void get().loadVaultState();
+  },
+
+  openVaultNote: (id) => {
+    projectSeq++;
+    syncPageUrl(null, 'vault');
+    writeLastVaultNoteId(id);
+    set({
+      page: 'vault',
+      activeId: null,
+      project: null,
+      loadingProject: false,
+      drawerTaskId: null,
+      vaultActiveNoteId: id,
+      vaultLastNoteId: id,
+      vaultPendingNew: null,
+      error: null,
+    });
+    void get().loadVaultState();
+  },
+
+  enterVault: () => {
+    const state = get();
+    if (!state.vault.enabled) return;
+    if (!state.vaultUnlocked) {
+      state.openVaultPage();
+      return;
+    }
+    const exists = (id: string | null): id is string =>
+      !!id && state.vaultNotes.some((note) => note.id === id);
+    const target = exists(state.vaultLastNoteId)
+      ? state.vaultLastNoteId
+      : exists(state.vaultActiveNoteId)
+        ? state.vaultActiveNoteId
+        : state.vaultNotes[0]?.id ?? null;
+    if (target) state.openVaultNote(target);
+    else state.openVaultPage();
+  },
+
+  requestNewVaultNote: (folder = '') => {
+    set({ vaultPendingNew: { folder } });
+  },
+
+  clearVaultNewRequest: () => {
+    set({ vaultPendingNew: null });
+  },
+
+  markVaultLocked: () => {
+    vaultNoteSeq++;
+    writeVaultToken(null);
+    set({
+      vaultUnlocked: false,
+      vaultActiveNoteId: null,
+      vaultPendingNew: null,
+      ...VAULT_NOTE_RESET,
+    });
+  },
+
+  loadVaultState: async () => {
+    set({ vaultLoading: true });
+    try {
+      const state = await api.vaultState();
+      const hadToken = readVaultToken();
+      if (!state.unlocked && hadToken) writeVaultToken(null);
+      if (!state.unlocked) vaultNoteSeq++;
+      set({
+        vaultDir: state.dir,
+        vaultDefaultDir: state.defaultDir,
+        vaultInitialized: state.initialized,
+        vaultUnlocked: state.unlocked,
+        vaultRecoveryEnabled: state.recoveryEnabled,
+        vaultNotes: state.notes,
+        vaultFolders: state.folders ?? [],
+        vaultLoading: false,
+        ...(state.unlocked ? {} : VAULT_NOTE_RESET),
+        ...(state.initialized
+          ? {}
+          : { vaultActiveNoteId: null }),
+      });
+    } catch {
+      set({ vaultLoading: false });
+    }
+  },
+
+  vaultSetup: async (password, enableRecovery) => {
+    const result = await api.vaultSetup(password, enableRecovery);
+    writeVaultToken(result.token);
+    set({ vaultActiveNoteId: null });
+    await get().loadVaultState();
+    return { recoveryKey: result.recoveryKey };
+  },
+
+  vaultUnlock: async (password) => {
+    try {
+      const result = await api.vaultUnlock(password);
+      writeVaultToken(result.token);
+    } catch (error) {
+      if ((error as { code?: string }).code === 'vault_locked') get().markVaultLocked();
+      throw error;
+    }
+    await get().loadVaultState();
+  },
+
+  vaultLock: async () => {
+    try {
+      if (readVaultToken()) await api.vaultLock();
+    } catch {
+      /* 即使服务端已失效也继续清理本地令牌 */
+    }
+    writeVaultToken(null);
+    vaultNoteSeq++;
+    set({ vaultUnlocked: false, vaultActiveNoteId: null, ...VAULT_NOTE_RESET });
+  },
+
+  vaultReset: async (recoveryKey, newPassword) => {
+    const result = await api.vaultReset(recoveryKey, newPassword);
+    writeVaultToken(result.token);
+    await get().loadVaultState();
+    return { recoveryKey: result.recoveryKey };
+  },
+
+  vaultCreateNote: async (title, content, folder = '') => {
+    const note = await api.vaultCreateNote(title, content, folder);
+    writeLastVaultNoteId(note.id);
+    set({ vaultActiveNoteId: note.id, vaultLastNoteId: note.id });
+    await get().loadVaultState();
+    return note;
+  },
+
+  vaultDeleteNote: async (id) => {
+    await api.vaultDeleteNote(id);
+    if (get().vaultActiveNoteId === id) set({ vaultActiveNoteId: null });
+    if (get().vaultLastNoteId === id) {
+      writeLastVaultNoteId(null);
+      set({ vaultLastNoteId: null });
+    }
+    await get().loadVaultState();
+  },
+
+  reorderVaultNotes: async (ids) => {
+    const previous = get().vaultNotes;
+    const map = new Map(previous.map((note) => [note.id, note]));
+    const optimistic = ids
+      .map((id) => map.get(id))
+      .filter((note): note is VaultNoteSummary => !!note);
+    if (optimistic.length === previous.length) set({ vaultNotes: optimistic });
+    try {
+      const result = await api.vaultReorderNotes(ids);
+      set({ vaultNotes: result.notes });
+    } catch (error) {
+      set({ vaultNotes: previous });
+      throw error;
+    }
+  },
+
+  moveVaultNote: async (id, folder, target) => {
+    const moved = await api.vaultMoveNote(id, folder);
+    // 同 fid 的重复资料用「fid:文件名」区分，移动后对外 ID 会随路径变化。
+    const newId = moved.note.id;
+    let notes = moved.notes;
+    const ids = notes.map((note) => note.id).filter((noteId) => noteId !== newId);
+    if (target && ids.includes(target.id)) {
+      const targetIndex = ids.indexOf(target.id);
+      ids.splice(target.position === 'before' ? targetIndex : targetIndex + 1, 0, newId);
+    } else {
+      // 拖到文件夹上：放到目标文件夹末尾（没有资料时追加到全局末尾）。
+      let lastIndex = -1;
+      for (const note of notes) {
+        if (note.id === newId || note.folder !== folder) continue;
+        lastIndex = ids.indexOf(note.id);
+      }
+      if (lastIndex >= 0) ids.splice(lastIndex + 1, 0, newId);
+      else ids.push(newId);
+    }
+    let reorderedNotes = notes;
+    try {
+      const reordered = await api.vaultReorderNotes(ids);
+      reorderedNotes = reordered.notes;
+    } catch (error) {
+      set({ vaultNotes: moved.notes, vaultFolders: moved.folders });
+      throw error;
+    }
+    const patch: Partial<Pick<AppState, 'vaultActiveNoteId' | 'vaultLastNoteId'>> = {};
+    if (newId !== id) {
+      if (get().vaultActiveNoteId === id) patch.vaultActiveNoteId = newId;
+      if (get().vaultLastNoteId === id) {
+        patch.vaultLastNoteId = newId;
+        writeLastVaultNoteId(newId);
+      }
+    }
+    set({ vaultNotes: reorderedNotes, vaultFolders: moved.folders, ...patch });
+  },
+
+  createVaultFolder: async (folder) => {
+    const result = await api.vaultCreateFolder(folder);
+    set({ vaultNotes: result.notes, vaultFolders: result.folders });
+  },
+
+  renameVaultFolder: async (folder, name) => {
+    const result = await api.vaultRenameFolder(folder, name);
+    set({ vaultNotes: result.notes, vaultFolders: result.folders });
+  },
+
+  deleteVaultFolder: async (folder) => {
+    const result = await api.vaultDeleteFolder(folder);
+    set({ vaultNotes: result.notes, vaultFolders: result.folders });
+  },
+
+  loadVaultNote: async (id) => {
+    const seq = ++vaultNoteSeq;
+    if (!id) {
+      set({ ...VAULT_NOTE_RESET });
+      return;
+    }
+    set({ vaultNoteLoading: true, vaultEditing: false });
+    try {
+      const detail = await api.vaultGetNote(id);
+      if (seq !== vaultNoteSeq) return;
+      set({
+        vaultNoteId: detail.id,
+        vaultNoteContent: detail.content,
+        vaultNoteSaved: detail.content,
+        vaultEditing: false,
+        vaultNoteLoading: false,
+        vaultNoteSaving: false,
+      });
+    } catch (error) {
+      if (seq !== vaultNoteSeq) return;
+      set({ ...VAULT_NOTE_RESET });
+      if ((error as { code?: string }).code === 'vault_locked') {
+        get().markVaultLocked();
+        throw error;
+      }
+      if ((error as { status?: number }).status === 404) {
+        void get().loadVaultState();
+        return;
+      }
+      throw error;
+    }
+  },
+
+  beginVaultEdit: () => {
+    const state = get();
+    if (!state.vaultUnlocked || !state.vaultNoteId || state.vaultNoteLoading) return;
+    set({ vaultEditing: true, vaultNoteContent: state.vaultNoteSaved });
+  },
+
+  setVaultNoteDraft: (text) => {
+    set({ vaultNoteContent: text });
+  },
+
+  setVaultImageFolded: (folded) => {
+    set({ vaultImageFolded: folded });
+  },
+
+  requestVaultInsertImages: () => {
+    set((state) => ({ vaultInsertImagesTick: state.vaultInsertImagesTick + 1 }));
+  },
+
+  requestVaultToggleImageFold: () => {
+    set((state) => ({ vaultToggleFoldTick: state.vaultToggleFoldTick + 1 }));
+  },
+
+  requestVaultReplace: () => {
+    set((state) => ({ vaultReplaceTick: state.vaultReplaceTick + 1 }));
+  },
+
+  requestVaultUndo: () => {
+    set((state) => ({ vaultUndoTick: state.vaultUndoTick + 1 }));
+  },
+
+  requestVaultRedo: () => {
+    set((state) => ({ vaultRedoTick: state.vaultRedoTick + 1 }));
+  },
+
+  setVaultHistoryFlags: (canUndo, canRedo) => {
+    set((state) =>
+      state.vaultCanUndo === canUndo && state.vaultCanRedo === canRedo
+        ? {}
+        : { vaultCanUndo: canUndo, vaultCanRedo: canRedo },
+    );
+  },
+
+  revealSidebarSection: (section) => {
+    set((state) => ({
+      sidebarReveal: {
+        section,
+        tick: (state.sidebarReveal?.tick ?? 0) + 1,
+      },
+    }));
+  },
+
+  cancelVaultEdit: () => {
+    set((state) => ({
+      vaultEditing: false,
+      vaultNoteContent: state.vaultNoteSaved,
+    }));
+  },
+
+  saveVaultNote: async () => {
+    const state = get();
+    const noteId = state.vaultNoteId;
+    if (!noteId || state.vaultNoteSaving) return;
+    const text = state.vaultNoteContent;
+    if (text === state.vaultNoteSaved) return;
+    set({ vaultNoteSaving: true });
+    try {
+      await api.vaultUpdateNote(noteId, text);
+      if (get().vaultNoteId !== noteId) return;
+      set((current) => ({
+        vaultNoteSaving: false,
+        vaultNoteSaved: text,
+        vaultEditing: current.vaultNoteContent === text ? false : current.vaultEditing,
+      }));
+      void get().loadVaultState();
+    } catch (error) {
+      if (get().vaultNoteId === noteId) set({ vaultNoteSaving: false });
+      if ((error as { code?: string }).code === 'vault_locked') get().markVaultLocked();
+      throw error;
+    }
+  },
+
+  saveProjectPage: async (key, text) => {
+    if (lockedProject(get())) throw new Error('项目已归档或终止，仅可修改项目信息');
+    const current = get().project;
+    if (!current) return;
+    const detail = await api.saveProjectPage(current.id, key, text);
+    set({ project: detail });
+  },
+
+  saveDetailPages: async (pages, deleteIds = [], showDetailOverview) => {
+    if (lockedProject(get())) throw new Error('项目已归档或终止，仅可修改项目信息');
+    const current = get().project;
+    if (!current) throw new Error('没有打开的项目');
+    const detail = await api.saveDetailPages(
+      current.id,
+      pages,
+      deleteIds,
+      showDetailOverview,
+    );
+    set({ project: detail });
+    const tab = get().detailTab;
+    if (
+      detail.showDetailOverview === false &&
+      tab === 'overview' &&
+      detail.detailPages[0]
+    ) {
+      get().setDetailTab(detail.detailPages[0].id);
+      return detail;
+    }
+    if (tab !== 'overview' && !detail.detailPages.some((page) => page.id === tab)) {
+      get().setDetailTab('overview');
+    }
+    return detail;
+  },
+
+  setDetailTab: (tab) => {
+    set({ detailTab: tab });
+    try {
+      localStorage.setItem(DETAIL_TAB_KEY, tab);
+    } catch {
+      /* ignore */
+    }
+  },
+
+  saveMilestoneTasks: async (ids) => {
+    if (lockedProject(get())) throw new Error('项目已归档或终止，仅可修改项目信息');
+    const current = get().project;
+    if (!current) return;
+    const detail = await api.saveMilestoneTasks(current.id, ids);
+    set({ project: detail });
+  },
+
+  jumpToTask: (taskId) => {
+    // 目标任务可能被筛选条件隐藏或被折叠在子层级里，跳转前先还原成完整视图。
+    set({
+      filters: { ...DEFAULT_FILTERS },
+      collapsed: {},
+      highlightTaskId: taskId,
+    });
+    get().setView('list');
+  },
+
+  clearTaskHighlight: () => set({ highlightTaskId: null }),
+
+  setDepPeek: (peek) => set({ depPeek: peek }),
+
+  setView: (view) => {
+    set({ view });
+    try {
+      localStorage.setItem('wbs.view', view);
+    } catch {
+      /* ignore */
+    }
+  },
+
+  setBoardType: (key, value) => {
+    const next = { ...get().boardTypes, [key]: value };
+    set({ boardTypes: next });
+    try {
+      localStorage.setItem(BOARD_TYPES_KEY, JSON.stringify(next));
+    } catch {
+      /* ignore */
+    }
+  },
+
+  resetBoardTypes: () => {
+    const next = { ...DEFAULT_TASK_TYPES };
+    set({ boardTypes: next });
+    try {
+      localStorage.setItem(BOARD_TYPES_KEY, JSON.stringify(next));
+    } catch {
+      /* ignore */
+    }
+  },
+
+  setGanttRowsHidden: (ids, hidden) => {
+    if (ids.length === 0) return;
+    set((state) => {
+      const next = { ...state.ganttHidden };
+      for (const id of ids) {
+        if (hidden) next[id] = true;
+        else delete next[id];
+      }
+      return { ganttHidden: next };
+    });
+  },
+
+  clearGanttHidden: () => {
+    if (Object.keys(get().ganttHidden).length === 0) return;
+    set({ ganttHidden: {} });
+  },
+
+  setFilters: (patch) => {
+    set((state) => ({ filters: { ...state.filters, ...patch } }));
+  },
+
+  resetFilters: () => {
+    set({ filters: { ...DEFAULT_FILTERS } });
+    // 看板的「任务类型」也是默认态：重置要把三个类型开关一起复位。
+    get().resetBoardTypes();
+  },
+
+  toggleCollapsed: (id) => {
+    set((state) => {
+      const collapsed = { ...state.collapsed };
+      if (collapsed[id]) delete collapsed[id];
+      else collapsed[id] = true;
+      return { collapsed };
+    });
+  },
+
+  expandAll: () => set({ collapsed: {} }),
+
+  collapseAll: () => {
+    const ids = collectExpandableIds(get().project?.roots ?? []);
+    set({ collapsed: Object.fromEntries(ids.map((id) => [id, true])) });
+  },
+
+  setCollapsedIds: (ids) => {
+    set({ collapsed: Object.fromEntries(ids.map((id) => [id, true])) });
+  },
+  toggleCollapsedGroup: (key) => {
+    set((state) => ({
+      collapsedGroups: {
+        ...state.collapsedGroups,
+        [key]: !state.collapsedGroups[key],
+      },
+    }));
+  },
+  resetCollapsedGroups: () => set({ collapsedGroups: {} }),
+
+  openTask: (id) => set({ drawerTaskId: id }),
+  closeTask: () => set({ drawerTaskId: null }),
+
+  openCreate: (parentId = null) =>
+    set({ createDraft: { open: true, parentId, section: undefined } }),
+  openCreateInSection: (section) =>
+    set({ createDraft: { open: true, parentId: null, section } }),
+  closeCreate: () => set({ createDraft: { open: false, parentId: null } }),
+
+  openNewProject: (folder = '') => set({ newProjectOpen: true, newProjectFolder: folder }),
+  closeNewProject: () => set({ newProjectOpen: false, newProjectFolder: '' }),
+  openNewFolder: () => set({ newFolderOpen: true }),
+  closeNewFolder: () => set({ newFolderOpen: false }),
+  openProjectEdit: () => set({ projectEditOpen: true }),
+  closeProjectEdit: () => set({ projectEditOpen: false }),
+  openNewSection: () => set({ sectionModalOpen: true }),
+  closeNewSection: () => set({ sectionModalOpen: false }),
+
+  toggleSidebar: () => {
+    const next = !get().sidebarCollapsed;
+    set({ sidebarCollapsed: next, sidebarAutoHide: false });
+    try {
+      localStorage.setItem('wbs.sidebarCollapsed', next ? '1' : '0');
+      localStorage.setItem('wbs.sidebarAutoHide', '0');
+    } catch {
+      /* ignore */
+    }
+  },
+
+  setSidebarMode: (mode) => {
+    const autoHide = mode === 'autohide';
+    const collapsed = mode === 'collapse';
+    set({ sidebarAutoHide: autoHide, sidebarCollapsed: collapsed });
+    try {
+      localStorage.setItem('wbs.sidebarAutoHide', autoHide ? '1' : '0');
+      localStorage.setItem('wbs.sidebarCollapsed', collapsed ? '1' : '0');
+    } catch {
+      /* ignore */
+    }
+  },
+
+  setSidebarWidth: (width) => {
+    const next = clampSidebarWidth(width);
+    if (next === get().sidebarWidth) return;
+    set({ sidebarWidth: next });
+    try {
+      localStorage.setItem('wbs.sidebarWidth', String(next));
+    } catch {
+      /* ignore */
+    }
+  },
+
+  setListColumn: (key, value) => {
+    const next = normalizeListColumns({ ...get().listColumns, [key]: value });
+    set({ listColumns: next });
+    saveListColumns(next);
+  },
+
+  resetListColumns: () => {
+    const next = normalizeListColumns(undefined);
+    set({ listColumns: next });
+    saveListColumns(next);
+  },
+
+
+  openSettings: () => set({ settingsOpen: true }),
+  closeSettings: () => set({ settingsOpen: false }),
+
+  setAppearance: (patch) => {
+    const next = { ...get().appearance, ...patch };
+    set({ appearance: next });
+    saveAppearance(next);
+    // Persist the full settings object so a partial patch never wipes the rest.
+    void api
+      .saveSettings({
+        appearance: next,
+        brand: get().brand,
+        statuses: get().statuses,
+        taskStatuses: get().taskStatuses,
+        vault: get().vault,
+        ima: get().ima,
+      })
+      .catch(() => {
+        /* keep local value if the server is temporarily unavailable */
+      });
+  },
+
+  setBrand: (patch) => {
+    const next = { ...get().brand, ...patch };
+    set({ brand: next });
+    saveBrand(next);
+    void api
+      .saveSettings({
+        appearance: get().appearance,
+        brand: next,
+        statuses: get().statuses,
+        taskStatuses: get().taskStatuses,
+        vault: get().vault,
+        ima: get().ima,
+      })
+      .catch(() => {
+        /* keep local value if the server is temporarily unavailable */
+      });
+  },
+
+  setStatuses: (statuses) => {
+    const next = normalizeProjectStatuses(statuses);
+    set({ statuses: next });
+    saveStatuses(next);
+    void api
+      .saveSettings({
+        appearance: get().appearance,
+        brand: get().brand,
+        statuses: next,
+        taskStatuses: get().taskStatuses,
+        vault: get().vault,
+        ima: get().ima,
+      })
+      .catch(() => {
+        /* keep local value if the server is temporarily unavailable */
+      });
+  },
+
+  setTaskStatuses: (defs) => {
+    const next = normalizeTaskStatuses(defs);
+    set({ taskStatuses: next });
+    saveTaskStatuses(next);
+    void api
+      .saveSettings({
+        appearance: get().appearance,
+        brand: get().brand,
+        statuses: get().statuses,
+        taskStatuses: next,
+        vault: get().vault,
+        ima: get().ima,
+      })
+      .catch(() => {
+        /* keep local value if the server is temporarily unavailable */
+      });
+  },
+
+  setVault: (patch) => {
+    const next = { ...get().vault, ...patch };
+    set({ vault: next });
+    saveVault(next);
+    void api
+      .saveSettings({
+        appearance: get().appearance,
+        brand: get().brand,
+        statuses: get().statuses,
+        taskStatuses: get().taskStatuses,
+        vault: next,
+        ima: get().ima,
+      })
+      .catch(() => {
+        /* keep local value if the server is temporarily unavailable */
+      });
+  },
+
+  setIma: (patch) => {
+    const next = { ...get().ima, ...patch };
+    set({ ima: next });
+    saveIma(next);
+    void api
+      .saveSettings({
+        appearance: get().appearance,
+        brand: get().brand,
+        statuses: get().statuses,
+        taskStatuses: get().taskStatuses,
+        vault: get().vault,
+        ima: next,
+      })
+      .catch(() => {
+        /* keep local value if the server is temporarily unavailable */
+      });
+  },
+
+  applyRemoteSettings: (settings) => {
+    const next = normalizeSettings(settings);
+    // 兼容尚未升级的服务端：回传状态缺少 icon 时沿用本地已选图标，
+    // 否则一次保存广播就会把图标重置为按名称推断的默认值。
+    const current = get().statuses;
+    const statuses = next.statuses.map((status) => {
+      const local = current.find((item) => item.name === status.name);
+      return local?.icon && !status.icon ? { ...status, icon: local.icon } : status;
+    });
+    const merged = { ...next, statuses };
+    cacheSettings(merged);
+    const dirChanged = merged.vault.dir !== get().vault.dir;
+    const enabledChanged = merged.vault.enabled !== get().vault.enabled;
+    set({
+      appearance: merged.appearance,
+      brand: merged.brand,
+      statuses,
+      taskStatuses: merged.taskStatuses,
+      vault: merged.vault,
+      ima: merged.ima,
+    });
+    if (dirChanged || enabledChanged) void get().loadVaultState();
+  },
+
+  openProjectDetail: (id) => {
+    const detailId = id ?? get().activeId;
+    if (!detailId) return;
+    set({ projectDetailOpen: true, projectDetailId: detailId });
+  },
+
+  closeProjectDetail: () => set({ projectDetailOpen: false }),
+
+  setDataDir: async (dataDir) => {
+    const result = await api.setDataDir(dataDir);
+    set({ dataDir: result.dataDir, error: null });
+    projectSeq++;
+    await get().refreshProjects();
+    // The active project may no longer exist in the new data root; go home.
+    set({
+      page: 'overview',
+      activeId: null,
+      project: null,
+      loadingProject: false,
+      drawerTaskId: null,
+    });
+    syncPageUrl(null, 'overview');
+  },
+
+  toggleDone: async (node) => {
+    const { project } = get();
+    const target = project ? findTask(project.roots, node.id) : undefined;
+    // 终止任务点勾选框视为「恢复并进行」：先清终止，再置为已完成。
+    const next: TaskStatus =
+      target && (isTerminatedTask(target.fields) || !target.done) ? 'done' : 'open';
+    await get().setTaskStatus(node, next);
+  },
+
+  setTaskStatus: async (node, status) => {
+    if (lockedProject(get())) throw new Error('项目已归档或终止，仅可修改项目信息');
+    const { project, activeId } = get();
+    if (!project || !activeId) return;
+
+    const previous = project;
+    const nextProject = structuredClone(project);
+    const target = findTask(nextProject.roots, node.id);
+    if (!target) return;
+
+    const builtin = status === 'open' || status === 'done' || status === 'terminated';
+    const custom = builtin ? '' : status;
+    target.done = status === 'done';
+    if (status === 'terminated') target.fields.terminated = '1';
+    else delete target.fields.terminated;
+    if (custom) target.fields.tstatus = custom;
+    else delete target.fields.tstatus;
+    nextProject.stats = collectStats(nextProject.roots);
+    set({ project: nextProject });
+
+    try {
+      const result = await api.patchTask(activeId, node.id, {
+        done: target.done,
+        fields: {
+          terminated: status === 'terminated' ? '1' : '',
+          tstatus: custom,
+        },
+      });
+      if (result.id !== node.id && get().drawerTaskId === node.id) {
+        set({ drawerTaskId: result.id });
+      }
+      await get().refreshActive(true);
+    } catch (error) {
+      if (get().project === nextProject) set({ project: previous });
+      throw error;
+    }
+  },
+
+  saveFields: async (taskId, patch) => {
+    if (lockedProject(get())) throw new Error('项目已归档或终止，仅可修改项目信息');
+    const activeId = get().activeId;
+    if (!activeId) throw new Error('尚未选择项目');
+
+    const result = await api.patchTask(activeId, taskId, patch);
+    if (get().drawerTaskId === taskId) {
+      set({ drawerTaskId: result.id });
+    }
+    await get().refreshActive(true);
+    return result.id;
+  },
+
+  toggleFocus: async (projectId, taskId, focused) => {
+    if (lockedProjectById(get(), projectId)) throw new Error('项目已归档或终止，仅可修改项目信息');
+    const next = !focused;
+    await api.patchTask(projectId, taskId, { fields: { focus: next ? '1' : '' } });
+    await Promise.all([
+      get().refreshProjects(),
+      get().activeId === projectId ? get().refreshActive(true) : Promise.resolve(),
+    ]);
+    // 后台服务若还跑着旧版本，PATCH 会把 focus 字段静默丢弃：这里回读一次，
+    // 把「点了没反应」变成一条明确提示，而不是什么都不发生。
+    const task = findTask(get().project?.roots ?? [], taskId);
+    if (task && isFocused(task.fields) !== next) {
+      throw new Error('标记未能保存：后台服务可能是旧版本，请重启后台服务后再试');
+    }
+  },
+
+  setFocusColor: async (projectId, taskId, color) => {
+    if (lockedProjectById(get(), projectId)) throw new Error('项目已归档或终止，仅可修改项目信息');
+    await api.patchTask(projectId, taskId, { fields: { focusColor: color } });
+    await Promise.all([
+      get().refreshProjects(),
+      get().activeId === projectId ? get().refreshActive(true) : Promise.resolve(),
+    ]);
+  },
+
+  toggleHighlight: async (projectId, taskId, highlighted) => {
+    if (lockedProjectById(get(), projectId)) throw new Error('项目已归档或终止，仅可修改项目信息');
+    const next = !highlighted;
+    await api.patchTask(projectId, taskId, { fields: { highlight: next ? '1' : '' } });
+    await Promise.all([
+      get().refreshProjects(),
+      get().activeId === projectId ? get().refreshActive(true) : Promise.resolve(),
+    ]);
+  },
+
+  openFocusTask: (projectId, taskId) => {
+    void get()
+      .selectProject(projectId)
+      .then(() => {
+        // 从今日关注进入任务详情时，底层页面统一落到列表视图。
+        get().setView('list');
+        get().openTask(taskId);
+      })
+      .catch(() => {
+        /* selectProject already surfaces load errors */
+      });
+  },
+
+  addProgress: async (taskId, text, author) => {
+    if (lockedProject(get())) throw new Error('项目已归档或终止，仅可修改项目信息');
+    const activeId = get().activeId;
+    if (!activeId) throw new Error('尚未选择项目');
+
+    await api.addProgress(activeId, taskId, text, author);
+    await get().refreshActive(true);
+  },
+
+  updateProgress: async (taskId, line, text) => {
+    if (lockedProject(get())) throw new Error('项目已归档或终止，仅可修改项目信息');
+    const activeId = get().activeId;
+    if (!activeId) throw new Error('尚未选择项目');
+
+    await api.updateProgress(activeId, taskId, line, text);
+    await get().refreshActive(true);
+  },
+
+  createTask: async (input) => {
+    if (lockedProject(get())) throw new Error('项目已归档或终止，仅可修改项目信息');
+    const activeId = get().activeId;
+    if (!activeId) throw new Error('尚未选择项目');
+
+    const result = await api.createTask(activeId, input);
+    set({ createDraft: { open: false, parentId: null } });
+    await Promise.all([get().refreshActive(true), get().refreshProjects()]);
+    // 建完任务直接回列表查看，不再自动弹出任务详情；顺手定位并短暂高亮新任务。
+    set({ drawerTaskId: null });
+    get().jumpToTask(result.id);
+    return result.id;
+  },
+
+  deleteTask: async (taskId) => {
+    if (lockedProject(get())) throw new Error('项目已归档或终止，仅可修改项目信息');
+    const activeId = get().activeId;
+    if (!activeId) throw new Error('尚未选择项目');
+
+    await api.deleteTask(activeId, taskId);
+    if (get().drawerTaskId === taskId) set({ drawerTaskId: null });
+    await Promise.all([get().refreshActive(true), get().refreshProjects()]);
+  },
+
+  moveTask: async (taskId, targetId, position) => {
+    if (lockedProject(get())) throw new Error('项目已归档或终止，仅可修改项目信息');
+    const activeId = get().activeId;
+    if (!activeId) throw new Error('尚未选择项目');
+
+    try {
+      const result = await api.moveTask(activeId, taskId, { targetId, position });
+      if (get().drawerTaskId === taskId && result.id !== taskId) {
+        set({ drawerTaskId: result.id });
+      }
+      await get().refreshActive(true);
+    } catch (error) {
+      // The Markdown file is the source of truth; reload it so the UI never
+      // keeps an optimistic order that the server rejected.
+      await get().refreshActive(true);
+      throw error;
+    }
+  },
+
+  moveTaskToSection: async (taskId, section) => {
+    if (lockedProject(get())) throw new Error('项目已归档或终止，仅可修改项目信息');
+    const activeId = get().activeId;
+    if (!activeId) throw new Error('尚未选择项目');
+
+    try {
+      const result = await api.moveTaskToSection(activeId, taskId, section);
+      if (get().drawerTaskId === taskId && result.id !== taskId) {
+        set({ drawerTaskId: result.id });
+      }
+      await get().refreshActive(true);
+    } catch (error) {
+      await get().refreshActive(true);
+      throw error;
+    }
+  },
+
+  createSection: async (section) => {
+    if (lockedProject(get())) throw new Error('项目已归档或终止，仅可修改项目信息');
+    const activeId = get().activeId;
+    if (!activeId) throw new Error('尚未选择项目');
+    await api.createSection(activeId, section);
+    await get().refreshActive(true);
+  },
+
+  renameSection: async (from, to) => {
+    if (lockedProject(get())) throw new Error('项目已归档或终止，仅可修改项目信息');
+    const activeId = get().activeId;
+    if (!activeId) throw new Error('尚未选择项目');
+    await api.renameSection(activeId, from, to);
+    await get().refreshActive(true);
+  },
+
+  deleteSection: async (section) => {
+    if (lockedProject(get())) throw new Error('项目已归档或终止，仅可修改项目信息');
+    const activeId = get().activeId;
+    if (!activeId) throw new Error('尚未选择项目');
+    await api.deleteSection(activeId, section);
+    await get().refreshActive(true);
+  },
+
+  saveSectionDescription: async (section, description) => {
+    if (lockedProject(get())) throw new Error('项目已归档或终止，仅可修改项目信息');
+    const activeId = get().activeId;
+    if (!activeId) throw new Error('尚未选择项目');
+    await api.saveSectionDescription(activeId, section, description);
+    await get().refreshActive(true);
+  },
+
+  createProject: async (input) => {
+    const result = await api.createProject(input);
+    set({ newProjectOpen: false });
+    await get().refreshProjects();
+    get().resetFilters();
+    await get().selectProject(result.id);
+    return result.id;
+  },
+
+  createFolder: async (folder) => {
+    const result = await api.createFolder(folder);
+    set({ newFolderOpen: false });
+    await get().refreshProjects();
+    return result.folder;
+  },
+
+  updateProjectMeta: async (input) => {
+    const activeId = get().activeId;
+    if (!activeId) throw new Error('尚未选择项目');
+
+    await api.updateProject(activeId, input);
+    set({ projectEditOpen: false });
+    await Promise.all([get().refreshActive(true), get().refreshProjects()]);
+  },
+
+  setProjectTags: async (projectId, tags) => {
+    // Optimistic: the overview table edits tags inline, and the Select must
+    // already show the new list before the round-trip finishes — otherwise a
+    // quick second edit would be computed from a stale value and drop a tag.
+    const snapshot = get().projects;
+    const next = tags.length ? tags : undefined;
+    set({
+      projects: snapshot.map((project) =>
+        project.id === projectId ? { ...project, tags: next } : project,
+      ),
+    });
+    try {
+      await api.updateProject(projectId, { tags });
+    } catch (error) {
+      set({ projects: snapshot });
+      throw error;
+    }
+    await get().refreshProjects();
+    if (get().activeId === projectId) await get().refreshActive(true);
+  },
+}));
