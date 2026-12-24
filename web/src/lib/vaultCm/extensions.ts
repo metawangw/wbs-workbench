@@ -23,6 +23,7 @@ import { tags } from '@lezer/highlight';
 import { livePreviewExtension } from './livePreview';
 import { enterInFoldedHeading, headingFoldingExtension, imageSourceFoldingExtension } from './folding';
 import { vaultCmTheme } from './theme';
+import { blockWidgetLineNumbers } from './widgets';
 
 /** Live Preview 与源码视图切换用 Compartment。 */
 export const livePreviewCompartment = new Compartment();
@@ -53,6 +54,7 @@ export function buildVaultBaseExtensions(options: {
 }): Extension[] {
   return [
     lineNumbers(),
+    blockWidgetLineNumbers,
     drawSelection(),
     dropCursor(),
     history(),

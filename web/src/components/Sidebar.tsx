@@ -6,16 +6,17 @@ import {
   DeleteOutlined,
   DownOutlined,
   EditOutlined,
-  FileAddOutlined,
   FolderAddOutlined,
   LockOutlined,
+  NodeCollapseOutlined,
+  NodeExpandOutlined,
   PlusOutlined,
   ProjectOutlined,
   ReloadOutlined,
+  RightOutlined,
   SearchOutlined,
   SettingOutlined,
   UnlockOutlined,
-  UpOutlined,
 } from '@ant-design/icons';
 import type { ProjectSummary } from '@wbs/shared';
 import { useStore } from '../store';
@@ -27,6 +28,9 @@ function dirOf(project: ProjectSummary): string {
   const parts = project.path.split('/');
   return parts.length > 1 ? parts.slice(0, -1).join('/') : '';
 }
+
+/** 项目拖拽使用的私有 MIME，避免浏览器把拖动识别为文本拖拽并弹出「搜索文本」提示。 */
+const PROJECT_DRAG_MIME = 'application/x-wbs-project';
 
 function dropSideFor(event: DragEvent<HTMLElement>): 'before' | 'after' {
   const rect = event.currentTarget.getBoundingClientRect();
@@ -64,12 +68,13 @@ function groupProjects(
   entries = entries.filter(([dir, items]) => dir !== '' || items.length > 0);
 
   // folders arrive from the server in their persisted order; unknown folders
-  // (created outside the UI) are appended alphabetically.
+  // (created outside the UI) are appended alphabetically. Folders stay above
+  // plain root-level projects.
   const rank = new Map(folders.map((folder, index) => [folder, index]));
   entries.sort(([a], [b]) => {
     if (a === b) return 0;
-    if (!a) return -1;
-    if (!b) return 1;
+    if (!a) return 1;
+    if (!b) return -1;
     const rankA = rank.get(a);
     const rankB = rank.get(b);
     if (rankA !== undefined && rankB !== undefined) return rankA - rankB;
@@ -161,6 +166,8 @@ export default function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   } | null>(null);
   /** Folder currently highlighted as a drop target for a project ('' = root). */
   const [folderDrop, setFolderDrop] = useState<string | null>(null);
+  /** 拖到项目列表空白处（根目录末尾）时显示的插入线。 */
+  const [rootEndDrop, setRootEndDrop] = useState(false);
   /** Folder drag state: folders reorder among themselves, projects still move files. */
   const [draggingFolder, setDraggingFolder] = useState<string | null>(null);
   const [folderOrderDrop, setFolderOrderDrop] = useState<{
@@ -198,7 +205,20 @@ export default function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   };
 
   // Drop onto another project: same folder reorders, different folder moves the
-  // Markdown file into the target folder (before/after is ignored cross-folder).
+  // Markdown file into the target folder and places it before/after the target.
+  const reorderRelative = async (
+    sourceId: string,
+    targetId: string,
+    position: 'before' | 'after',
+  ) => {
+    const ids = useStore.getState().projects.map((project) => project.id);
+    if (!ids.includes(sourceId) || !ids.includes(targetId)) return;
+    ids.splice(ids.indexOf(sourceId), 1);
+    const index = ids.indexOf(targetId);
+    ids.splice(position === 'before' ? index : index + 1, 0, sourceId);
+    await reorderProjects(ids);
+  };
+
   const applyDrop = (
     sourceId: string,
     targetId: string,
@@ -209,16 +229,19 @@ export default function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
     if (!source || !target || sourceId === targetId) return;
 
     if (dirOf(source) !== dirOf(target)) {
-      runMove(sourceId, dirOf(target));
+      const targetDir = dirOf(target);
+      void (async () => {
+        try {
+          const movedId = await moveProjectToFolder(sourceId, targetDir);
+          await reorderRelative(movedId, targetId, position);
+        } catch (error: unknown) {
+          message.error(error instanceof Error ? error.message : '移动项目失败');
+        }
+      })();
       return;
     }
 
-    const ids = projects.map((project) => project.id);
-    ids.splice(ids.indexOf(sourceId), 1);
-    const index = ids.indexOf(targetId);
-    ids.splice(position === 'before' ? index : index + 1, 0, sourceId);
-
-    void reorderProjects(ids).catch((error: unknown) => {
+    void reorderRelative(sourceId, targetId, position).catch((error: unknown) => {
       message.error(error instanceof Error ? error.message : '排序失败');
     });
   };
@@ -226,6 +249,7 @@ export default function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const clearDragState = () => {
     setDropInfo(null);
     setFolderDrop(null);
+    setRootEndDrop(false);
     setDraggingId(null);
     setFolderOrderDrop(null);
     setDraggingFolder(null);
@@ -281,19 +305,35 @@ export default function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
       });
   };
 
+  const persistCollapsedFolders = (next: string[]) => {
+    try {
+      window.localStorage.setItem(
+        'wbs.sidebar.collapsedFolders',
+        JSON.stringify(next),
+      );
+    } catch {
+      /* 隐私模式等场景写入失败时忽略，折叠仍在本会话生效。 */
+    }
+  };
+
   const toggleFolderCollapsed = (dir: string) => {
     setCollapsedFolders((previous) => {
       const next = previous.includes(dir)
         ? previous.filter((item) => item !== dir)
         : [...previous, dir];
-      try {
-        window.localStorage.setItem(
-          'wbs.sidebar.collapsedFolders',
-          JSON.stringify(next),
-        );
-      } catch {
-        /* 隐私模式等场景写入失败时忽略，折叠仍在本会话生效。 */
-      }
+      persistCollapsedFolders(next);
+      return next;
+    });
+  };
+
+  const allFoldersCollapsed =
+    folders.length > 0 && folders.every((folder) => collapsedFolders.includes(folder));
+
+  const toggleCollapseAll = () => {
+    setCollapsedFolders((previous) => {
+      const all = folders.length > 0 && folders.every((folder) => previous.includes(folder));
+      const next = all ? [] : [...folders];
+      persistCollapsedFolders(next);
       return next;
     });
   };
@@ -346,6 +386,17 @@ export default function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
           项目列表
         </button>
         <span className="side-row-tools">
+          {folders.length > 0 ? (
+            <button
+              type="button"
+              className="side-row-btn"
+              title={allFoldersCollapsed ? '展开全部文件夹' : '折叠全部文件夹'}
+              aria-label={allFoldersCollapsed ? '展开全部文件夹' : '折叠全部文件夹'}
+              onClick={toggleCollapseAll}
+            >
+              {allFoldersCollapsed ? <NodeExpandOutlined /> : <NodeCollapseOutlined />}
+            </button>
+          ) : null}
           <button
             type="button"
             className="side-row-btn"
@@ -356,7 +407,7 @@ export default function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
               openNewProject();
             }}
           >
-            <FileAddOutlined />
+            <PlusOutlined />
           </button>
           <button
             type="button"
@@ -375,7 +426,67 @@ export default function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
       </div>
 
       {!isSectionCollapsed('projects') ? (
-      <div className="project-list">
+      <div
+        className="project-list"
+        onDragOver={(event: DragEvent<HTMLDivElement>) => {
+          if (dragFolderRef.current) return;
+          if (
+            event.target instanceof Element &&
+            event.target.closest('.folder-label, .project-item')
+          ) {
+            return;
+          }
+          const sourceId = dragIdRef.current;
+          if (!sourceId) return;
+          const source = projects.find((item) => item.id === sourceId);
+          if (!source) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = 'move';
+          setFolderDrop(null);
+          // 空白区域视为插入到根目录末尾：用最后一条根目录项目的前/后线提示位置。
+          const rootItems = groups.find(([dir]) => dir === '')?.[1] ?? [];
+          const last = rootItems[rootItems.length - 1];
+          if (!last || last.id === sourceId) {
+            setDropInfo(null);
+            setRootEndDrop(false);
+            return;
+          }
+          setRootEndDrop(false);
+          setDropInfo((previous) =>
+            previous?.id === last.id && previous.position === 'after'
+              ? previous
+              : { id: last.id, position: 'after' },
+          );
+        }}
+        onDragLeave={(event: DragEvent<HTMLDivElement>) => {
+          if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+          setFolderDrop((current) => (current === '' ? null : current));
+          setDropInfo(null);
+          setRootEndDrop(false);
+        }}
+        onDrop={(event: DragEvent<HTMLDivElement>) => {
+          if (
+            event.target instanceof Element &&
+            event.target.closest('.folder-label, .project-item')
+          ) {
+            return;
+          }
+          event.preventDefault();
+          const sourceId =
+            dragIdRef.current ?? event.dataTransfer.getData(PROJECT_DRAG_MIME);
+          const rootItems = groups.find(([dir]) => dir === '')?.[1] ?? [];
+          const last = rootItems[rootItems.length - 1];
+          clearDragState();
+          if (!sourceId) return;
+          const source = projects.find((item) => item.id === sourceId);
+          if (!source) return;
+          if (last) {
+            applyDrop(sourceId, last.id, 'after');
+            return;
+          }
+          if (dirOf(source) !== '') runMove(sourceId, '');
+        }}
+      >
         {loadingProjects && projects.length === 0 ? (
           <div className="side-skeletons">
             <div className="side-skeleton" />
@@ -384,42 +495,27 @@ export default function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
           </div>
         ) : null}
 
-        {/* Root drop zone: drop here to move a project out of a folder. */}
-        {groups.length > 1 ? (
-          <div
-            className={`root-drop-zone${folderDrop === '' ? ' is-over' : ''}`}
-            onDragOver={(event: DragEvent<HTMLDivElement>) => {
-              if (dragFolderRef.current) return;
-              const sourceId = dragIdRef.current;
-              if (!sourceId) return;
-              const source = projects.find((item) => item.id === sourceId);
-              if (!source || dirOf(source) === '') return;
-              event.preventDefault();
-              event.dataTransfer.dropEffect = 'move';
-              setDropInfo(null);
-              setFolderDrop('');
-            }}
-            onDrop={(event: DragEvent<HTMLDivElement>) => {
-              event.preventDefault();
-              const sourceId =
-                dragIdRef.current ?? event.dataTransfer.getData('text/plain');
-              clearDragState();
-              if (sourceId) runMove(sourceId, '');
-            }}
-          >
-            拖到此处移出文件夹
-          </div>
-        ) : null}
-
-        {groups.map(([dir, items]) => {
-          const hasChildFolder = folders.some(
-            (folder) => folder !== dir && folder.startsWith(`${dir}/`),
-          );
+        {groups.map(([dir, items], groupIndex) => {
           const isCollapsed = Boolean(dir) && collapsedFolders.includes(dir);
           const visibleItems = isCollapsed ? [] : items;
+          // 根目录组前：仅当紧邻的上一个分组是「展开且含项目」的文件夹时，
+          // 展示「未归属文件夹」分隔标签；文件夹折叠或为空时不显示，多个文件夹之间不隔离。
+          const previous = groupIndex > 0 ? groups[groupIndex - 1] : null;
+          const previousDir = previous ? previous[0] : '';
+          const previousItems = previous ? previous[1] : [];
+          const showRootDivider =
+            dir === '' &&
+            previousDir !== '' &&
+            !collapsedFolders.includes(previousDir) &&
+            previousItems.length > 0;
 
           return (
-            <div className="project-group" key={dir || '__root__'}>
+            <div
+              className={['project-group', dir ? 'is-folder' : 'is-root']
+                .filter(Boolean)
+                .join(' ')}
+              key={dir || '__root__'}
+            >
               {dir ? (
                 <div
                   draggable
@@ -464,6 +560,7 @@ export default function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
                     event.preventDefault();
                     event.dataTransfer.dropEffect = 'move';
                     setDropInfo(null);
+                    setRootEndDrop(false);
                     setFolderDrop(dir);
                   }}
                   onDragLeave={() => {
@@ -485,7 +582,7 @@ export default function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
                     event.preventDefault();
                     event.stopPropagation();
                     const sourceId =
-                      dragIdRef.current ?? event.dataTransfer.getData('text/plain');
+                      dragIdRef.current ?? event.dataTransfer.getData(PROJECT_DRAG_MIME);
                     clearDragState();
                     if (sourceId) runMove(sourceId, dir);
                   }}
@@ -508,9 +605,16 @@ export default function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
                       toggleFolderCollapsed(dir);
                     }}
                   >
-                    {isCollapsed ? <DownOutlined /> : <UpOutlined />}
+                    {isCollapsed ? <RightOutlined /> : <DownOutlined />}
                   </button>
-                  <span className="folder-label-name" title={dir}>
+                  <span
+                    className="folder-label-name"
+                    title={dir}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      toggleFolderCollapsed(dir);
+                    }}
+                  >
                     {dir.replace(/\//g, ' / ')}
                   </span>
                   <button
@@ -552,6 +656,14 @@ export default function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
                     </button>
                   </Popconfirm>
                 </div>
+              ) : showRootDivider ? (
+                <div
+                  className="project-group-divider"
+                  role="separator"
+                  aria-label="以下项目未归属文件夹"
+                >
+                  <span className="project-group-divider-label">未归属文件夹</span>
+                </div>
               ) : null}
 
               {visibleItems.map((project) => {
@@ -583,8 +695,9 @@ export default function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
                       dragIdRef.current = project.id;
                       setDraggingId(project.id);
                       setDropInfo(null);
+                      setRootEndDrop(false);
                       event.dataTransfer.effectAllowed = 'move';
-                      event.dataTransfer.setData('text/plain', project.id);
+                      event.dataTransfer.setData(PROJECT_DRAG_MIME, project.id);
                     }}
                     onDragOver={(event: DragEvent<HTMLElement>) => {
                       if (dragFolderRef.current) return;
@@ -595,12 +708,7 @@ export default function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
                       event.preventDefault();
                       event.dataTransfer.dropEffect = 'move';
                       setFolderDrop(null);
-                      // Cross-folder drops move into the target folder; no
-                      // before/after marker is meaningful there.
-                      if (dirOf(source) !== dirOf(project)) {
-                        setDropInfo(null);
-                        return;
-                      }
+                      setRootEndDrop(false);
                       const position = dropSideFor(event);
                       setDropInfo((previous) =>
                         previous?.id === project.id &&
@@ -613,7 +721,7 @@ export default function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
                       event.preventDefault();
                       event.stopPropagation();
                       const sourceId =
-                        dragIdRef.current ?? event.dataTransfer.getData('text/plain');
+                        dragIdRef.current ?? event.dataTransfer.getData(PROJECT_DRAG_MIME);
                       const position = dropSideFor(event);
                       clearDragState();
                       if (!sourceId || sourceId === project.id) return;
@@ -642,39 +750,11 @@ export default function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
                   </button>
                 );
               })}
-
-              {items.length === 0 && dir && !hasChildFolder && !isCollapsed ? (
-                <div
-                  className={`folder-empty${folderDrop === dir ? ' is-drop-target' : ''}`}
-                  onDragOver={(event: DragEvent<HTMLDivElement>) => {
-                    if (dragFolderRef.current) return;
-                    const sourceId = dragIdRef.current;
-                    if (!sourceId) return;
-                    const source = projects.find((item) => item.id === sourceId);
-                    if (!source || dirOf(source) === dir) return;
-                    event.preventDefault();
-                    event.dataTransfer.dropEffect = 'move';
-                    setDropInfo(null);
-                    setFolderDrop(dir);
-                  }}
-                  onDragLeave={() => {
-                    setFolderDrop((current) => (current === dir ? null : current));
-                  }}
-                  onDrop={(event: DragEvent<HTMLDivElement>) => {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    const sourceId =
-                      dragIdRef.current ?? event.dataTransfer.getData('text/plain');
-                    clearDragState();
-                    if (sourceId) runMove(sourceId, dir);
-                  }}
-                >
-                  空文件夹 · 拖入项目
-                </div>
-              ) : null}
             </div>
           );
         })}
+
+        {rootEndDrop ? <div className="project-drop-end" aria-hidden="true" /> : null}
 
         {!loadingProjects && groups.length === 0 ? (
           <div className="side-empty">

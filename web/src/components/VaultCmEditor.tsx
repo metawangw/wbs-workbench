@@ -225,6 +225,8 @@ export const VaultCmEditor = forwardRef<
     const styleSyncTimerRef = useRef<number | null>(null);
     const syncStyleToolRef = useRef<() => void>(() => {});
     const scheduleStyleSyncRef = useRef<() => void>(() => {});
+    /** 鼠标/触摸拖选过程中为 true：暂不弹出样式浮条，松开后再显示。 */
+    const pointerSelectingRef = useRef(false);
     /** 当前点击选中的图片（源码区间）；选中后支持 Delete 删除、Ctrl+C 复制 / Ctrl+V 粘贴。 */
     const selectedImageRef = useRef<{ from: number; to: number } | null>(null);
     const clearSelectedImage = (clearDom = true) => {
@@ -321,6 +323,8 @@ export const VaultCmEditor = forwardRef<
       }
       styleSyncTimerRef.current = window.setTimeout(() => {
         styleSyncTimerRef.current = null;
+        // 拖选过程中不更新浮条位置，避免选择未完成时浮条跟着选区乱跳或遮挡文本。
+        if (pointerSelectingRef.current) return;
         syncStyleToolRef.current();
       }, 0);
     };
@@ -538,6 +542,18 @@ export const VaultCmEditor = forwardRef<
         if (target?.closest('.vlp-image')) return;
         clearSelectedImage();
       };
+      // 按下鼠标/触摸开始选择时先收起旧浮条；松开后再统一按最终选区显示样式浮条。
+      const onPointerDown = (event: PointerEvent) => {
+        if (event.pointerType === 'mouse' && event.button !== 0) return;
+        pointerSelectingRef.current = true;
+        setStyleTool(null);
+        setStylePalette(null);
+      };
+      const onPointerUp = () => {
+        if (!pointerSelectingRef.current) return;
+        pointerSelectingRef.current = false;
+        scheduleStyleSyncRef.current();
+      };
       const onDocumentKeyDown = (event: KeyboardEvent) => {
         if (event.key !== 'Delete' && event.key !== 'Backspace') return;
         const selected = selectedImageRef.current;
@@ -586,6 +602,10 @@ export const VaultCmEditor = forwardRef<
       host.addEventListener('dragover', onDragOver, true);
       host.addEventListener('drop', onDrop, true);
       host.addEventListener(VAULT_IMAGE_SELECT_EVENT, onImageSelect);
+      view.dom.addEventListener('pointerdown', onPointerDown);
+      window.addEventListener('pointerup', onPointerUp);
+      window.addEventListener('pointercancel', onPointerUp);
+      window.addEventListener('blur', onPointerUp);
       document.addEventListener('mousedown', onDocumentMouseDown, true);
       document.addEventListener('keydown', onDocumentKeyDown, true);
       // 捕获阶段先于 CodeMirror 自身的内容区 copy 处理，避免选中的图片被当成普通文本选区复制。
@@ -605,6 +625,10 @@ export const VaultCmEditor = forwardRef<
         host.removeEventListener('dragover', onDragOver, true);
         host.removeEventListener('drop', onDrop, true);
         host.removeEventListener(VAULT_IMAGE_SELECT_EVENT, onImageSelect);
+        view.dom.removeEventListener('pointerdown', onPointerDown);
+        window.removeEventListener('pointerup', onPointerUp);
+        window.removeEventListener('pointercancel', onPointerUp);
+        window.removeEventListener('blur', onPointerUp);
         document.removeEventListener('mousedown', onDocumentMouseDown, true);
         document.removeEventListener('keydown', onDocumentKeyDown, true);
         document.removeEventListener('copy', onDocumentCopy, true);

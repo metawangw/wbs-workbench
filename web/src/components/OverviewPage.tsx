@@ -20,9 +20,9 @@ function dirOf(project: ProjectSummary): string {
 }
 
 /**
- * 总览的排序与左侧项目栏保持同一顺序：根目录项目在前，其余按文件夹顺序，
- * 文件夹内部沿用服务端返回的手工顺序（不足时再按名称）。服务端已经排好
- * 每个文件夹内部的顺序，这里只做「按分组重排」，不再按任务数重排。
+ * 总览的排序与左侧项目栏保持同一顺序：文件夹分组在前（按文件夹顺序），
+ * 根目录项目在最后，文件夹内部沿用服务端返回的手工顺序（不足时再按名称）。
+ * 服务端已经排好每个文件夹内部的顺序，这里只做「按分组重排」，不再按任务数重排。
  */
 function sortProjects(
   projects: ProjectSummary[],
@@ -35,8 +35,8 @@ function sortProjects(
       const dirA = dirOf(a.project);
       const dirB = dirOf(b.project);
       if (dirA !== dirB) {
-        if (!dirA) return -1;
-        if (!dirB) return 1;
+        if (!dirA) return 1;
+        if (!dirB) return -1;
         const rankA = rank.get(dirA);
         const rankB = rank.get(dirB);
         if (rankA !== undefined && rankB !== undefined) return rankA - rankB;

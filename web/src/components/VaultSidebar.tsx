@@ -17,6 +17,8 @@ import type { VaultNoteSummary } from '../api';
 import { useStore } from '../store';
 
 const COLLAPSED_STORAGE_KEY = 'wbs.sidebar.collapsedVaultFolders';
+/** 安全堡垒资料拖拽使用的私有 MIME：不写入 text/plain，避免浏览器把拖动识别为文本拖拽并弹出「搜索文本」提示。 */
+const NOTE_DRAG_MIME = 'application/x-wbs-vault-note';
 
 function readCollapsedFolders(): string[] {
   try {
@@ -279,7 +281,7 @@ export default function VaultSidebar({
   const handleNoteDrop = (event: DragEvent<HTMLElement>, targetNote: VaultNoteSummary) => {
     event.preventDefault();
     event.stopPropagation();
-    const sourceId = dragIdRef.current ?? event.dataTransfer.getData('text/plain');
+    const sourceId = dragIdRef.current ?? event.dataTransfer.getData(NOTE_DRAG_MIME);
     const position = dropSideFor(event);
     clearDrag();
     if (!sourceId || sourceId === targetNote.id) return;
@@ -305,7 +307,7 @@ export default function VaultSidebar({
   const handleFolderDrop = (event: DragEvent<HTMLElement>, folder: string) => {
     event.preventDefault();
     event.stopPropagation();
-    const sourceId = dragIdRef.current ?? event.dataTransfer.getData('text/plain');
+    const sourceId = dragIdRef.current ?? event.dataTransfer.getData(NOTE_DRAG_MIME);
     clearDrag();
     if (!sourceId) return;
     const source = vaultNotes.find((note) => note.id === sourceId);
@@ -318,7 +320,7 @@ export default function VaultSidebar({
   const handleRootDrop = (event: DragEvent<HTMLElement>) => {
     event.preventDefault();
     event.stopPropagation();
-    const sourceId = dragIdRef.current ?? event.dataTransfer.getData('text/plain');
+    const sourceId = dragIdRef.current ?? event.dataTransfer.getData(NOTE_DRAG_MIME);
     clearDrag();
     if (!sourceId) return;
     const source = vaultNotes.find((note) => note.id === sourceId);
@@ -329,7 +331,26 @@ export default function VaultSidebar({
   };
 
   return (
-    <div className="side-vault">
+    <div
+      className="side-vault"
+      onDragOver={(event: DragEvent<HTMLElement>) => {
+        if (event.target instanceof Element && event.target.closest('.vt-row')) return;
+        const source = vaultNotes.find((note) => note.id === dragIdRef.current);
+        if (!source || !source.folder) return;
+        event.preventDefault();
+        event.stopPropagation();
+        event.dataTransfer.dropEffect = 'move';
+        setDropTarget({ kind: 'root' });
+      }}
+      onDragLeave={(event: DragEvent<HTMLElement>) => {
+        if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+        setDropTarget((current) => (current?.kind === 'root' ? null : current));
+      }}
+      onDrop={(event: DragEvent<HTMLElement>) => {
+        if (event.target instanceof Element && event.target.closest('.vt-row')) return;
+        handleRootDrop(event);
+      }}
+    >
       <div className="side-section-row">
         <button
           type="button"
@@ -375,6 +396,15 @@ export default function VaultSidebar({
               <button
                 type="button"
                 className="side-row-btn"
+                title="新建资料"
+                aria-label="新建资料"
+                onClick={() => startNewNote('')}
+              >
+                <PlusOutlined />
+              </button>
+              <button
+                type="button"
+                className="side-row-btn"
                 title="新建文件夹"
                 aria-label="新建文件夹"
                 onClick={() => setDialog({ mode: 'create', value: '' })}
@@ -383,22 +413,20 @@ export default function VaultSidebar({
               </button>
             </>
           ) : null}
-          <button
-            type="button"
-            className="side-row-btn"
-            title={vaultInitialized && vaultUnlocked ? '新建资料' : '打开安全堡垒'}
-            aria-label={vaultInitialized && vaultUnlocked ? '新建资料' : '打开安全堡垒'}
-            onClick={() => {
-              if (vaultInitialized && vaultUnlocked) {
-                startNewNote('');
-              } else {
+          {vaultInitialized && vaultUnlocked ? null : (
+            <button
+              type="button"
+              className="side-row-btn"
+              title="打开安全堡垒"
+              aria-label="打开安全堡垒"
+              onClick={() => {
                 onNavigate?.();
                 openVaultPage();
-              }
-            }}
-          >
-            {vaultInitialized && vaultUnlocked ? <PlusOutlined /> : <FileAddOutlined />}
-          </button>
+              }}
+            >
+              <FileAddOutlined />
+            </button>
+          )}
           {vaultUnlocked && vaultInitialized ? (
             <button
               type="button"
@@ -417,7 +445,11 @@ export default function VaultSidebar({
       </div>
 
       {vaultUnlocked && (!collapsed || isFiltering) ? (
-        <div className="side-vault-list vault-tree" role="tree" aria-label="安全堡垒文件">
+        <div
+          className={`side-vault-list vault-tree${dropTarget?.kind === 'root' ? ' is-root-drop' : ''}`}
+          role="tree"
+          aria-label="安全堡垒文件"
+        >
           {rows.length === 0 ? (
             <div className="side-vault-empty">
               {isFiltering ? '没有匹配的资料' : '暂无资料，悬停右上角按钮新建'}
@@ -581,7 +613,7 @@ export default function VaultSidebar({
                   setDraggingId(note.id);
                   setDropTarget(null);
                   event.dataTransfer.effectAllowed = 'move';
-                  event.dataTransfer.setData('text/plain', note.id);
+                  event.dataTransfer.setData(NOTE_DRAG_MIME, note.id);
                 }}
                 onDragOver={(event: DragEvent<HTMLElement>) => {
                   const sourceId = dragIdRef.current;
@@ -648,26 +680,6 @@ export default function VaultSidebar({
               </div>
             );
           })}
-
-          {draggingId ? (
-            <div
-              className={`vt-root-drop${dropTarget?.kind === 'root' ? ' is-over' : ''}`}
-              onDragOver={(event: DragEvent<HTMLElement>) => {
-                const source = vaultNotes.find((note) => note.id === dragIdRef.current);
-                if (!source || !source.folder) return;
-                event.preventDefault();
-                event.stopPropagation();
-                event.dataTransfer.dropEffect = 'move';
-                setDropTarget({ kind: 'root' });
-              }}
-              onDragLeave={() => {
-                setDropTarget((current) => (current?.kind === 'root' ? null : current));
-              }}
-              onDrop={handleRootDrop}
-            >
-              拖到此处移到根目录
-            </div>
-          ) : null}
         </div>
       ) : null}
 

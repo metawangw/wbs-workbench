@@ -1,4 +1,7 @@
-import { EditorView, WidgetType } from '@codemirror/view';
+import { EditorView, GutterMarker, WidgetType, lineNumberWidgetMarker } from '@codemirror/view';
+import DOMPurify from 'dompurify';
+import { Marked } from 'marked';
+import { highlightExtension } from '../markdownHighlight';
 import {
   IMAGE_WIDTH_MAX,
   IMAGE_WIDTH_MIN,
@@ -495,6 +498,21 @@ function isDelimiterRow(cells: string[]): boolean {
   return cells.length > 0 && cells.every((cell) => /^:?-{1,}:?$/.test(cell.replace(/\s+/g, '')));
 }
 
+/** 表格单元格行内 Markdown 渲染，与阅读视图保持同一套解析与清洗规则。 */
+const cellMarkdown = new Marked({
+  gfm: true,
+  breaks: true,
+  extensions: [highlightExtension],
+});
+
+function renderTableCell(cell: string): string {
+  const html = cellMarkdown.parseInline(cell, { async: false }) as string;
+  return DOMPurify.sanitize(html, {
+    USE_PROFILES: { html: true },
+    ADD_ATTR: ['width', 'style'],
+  });
+}
+
 /** GFM 表格只读渲染；点击任意位置回到源码表格第一行编辑。 */
 export class TableWidget extends WidgetType {
   constructor(readonly from: number, readonly text: string) {
@@ -523,7 +541,7 @@ export class TableWidget extends WidgetType {
       const tr = document.createElement('tr');
       for (const cell of header) {
         const th = document.createElement('th');
-        th.textContent = cell;
+        th.innerHTML = renderTableCell(cell);
         tr.appendChild(th);
       }
       thead.appendChild(tr);
@@ -535,7 +553,7 @@ export class TableWidget extends WidgetType {
       const cells = header ? row.slice(0, header.length) : row;
       for (const cell of cells) {
         const td = document.createElement('td');
-        td.textContent = cell;
+        td.innerHTML = renderTableCell(cell);
         tr.appendChild(td);
       }
       tbody.appendChild(tr);
@@ -548,6 +566,11 @@ export class TableWidget extends WidgetType {
       event.stopPropagation();
       view.dispatch({ selection: { anchor: this.from } });
       view.focus();
+    });
+    // 单元格内渲染了链接等行内元素：点击只进入表格源码编辑，不触发跳转。
+    wrap.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
     });
     return wrap;
   }
@@ -620,3 +643,46 @@ export class MermaidWidget extends WidgetType {
     return true;
   }
 }
+
+/**
+ * 整块 widget（表格 / Mermaid / 分割线）会替换掉多行源码，内置行号只给文本行出号，
+ * 被替换的行会整段缺号。这里为这些块补齐对应的源码行号（按正文行高纵向排列）。
+ */
+class BlockWidgetLineMarker extends GutterMarker {
+  constructor(readonly firstLine: number, readonly lastLine: number) {
+    super();
+  }
+
+  eq(other: GutterMarker): boolean {
+    return (
+      other instanceof BlockWidgetLineMarker &&
+      other.firstLine === this.firstLine &&
+      other.lastLine === this.lastLine
+    );
+  }
+
+  toDOM(): HTMLElement {
+    const wrap = document.createElement('div');
+    wrap.className = 'vlp-gutter-lines';
+    for (let n = this.firstLine; n <= this.lastLine; n += 1) {
+      const span = document.createElement('span');
+      span.textContent = String(n);
+      wrap.appendChild(span);
+    }
+    return wrap;
+  }
+}
+
+export const blockWidgetLineNumbers = lineNumberWidgetMarker.of((view, widget, block) => {
+  if (
+    !(widget instanceof TableWidget) &&
+    !(widget instanceof MermaidWidget) &&
+    !(widget instanceof HrWidget)
+  ) {
+    return null;
+  }
+  const doc = view.state.doc;
+  const first = doc.lineAt(block.from);
+  const last = doc.lineAt(Math.max(block.from, block.to - 1));
+  return new BlockWidgetLineMarker(first.number, last.number);
+});

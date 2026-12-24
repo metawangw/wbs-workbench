@@ -424,12 +424,6 @@ body.is-resizing-sidebar {
   font-variant-numeric: tabular-nums;
 }
 
-.folder-empty {
-  padding: 2px 8px 5px 22px;
-  font-size: calc(9.5px + var(--fs-bump));
-  color: #a6adbd;
-}
-
 .project-list {
   flex: 1;
   overflow-y: auto;
@@ -447,48 +441,76 @@ body.is-resizing-sidebar {
   gap: 1px;
 }
 
+/* 根目录组前的分隔标签：仅当上方紧邻的是「展开且含项目」的文件夹时渲染，
+   用带文字的分隔线区分「未归属文件夹」的外部项目；文件夹折叠或为空时不显示。 */
+.project-group-divider {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 2px 2px;
+  color: var(--text-4);
+  font-size: calc(10px + var(--fs-bump));
+  font-weight: 500;
+  line-height: 1.4;
+  user-select: none;
+  pointer-events: none;
+}
+
+.project-group-divider::before,
+.project-group-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: color-mix(in srgb, var(--text-4) 42%, transparent);
+}
+
 .folder-label {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 5px 8px 3px;
+  gap: 0;
+  padding: 4px 6px;
   border-radius: 5px;
   background: var(--surface-soft);
-  font-size: calc(10px + var(--fs-bump));
-  font-weight: 600;
-  color: var(--text-4);
+  /* 字体风格与安全堡垒文件夹行（.vt-row.vt-folder）保持一致。 */
+  font-size: calc(13px + var(--fs-bump));
+  font-weight: 500;
+  line-height: 1.45;
+  color: var(--text-2);
 }
 
 .folder-label:hover {
   background: var(--surface-muted);
 }
 
-/* 文件夹行首的展开 / 收起按钮，替代原来的文件夹图标。 */
+/* 文件夹行首的展开 / 收起按钮：与安全堡垒 .vt-chevron 保持一致的箭头实现。 */
 .folder-toggle {
   flex: none;
-  display: grid;
-  place-items: center;
-  width: 15px;
-  height: 15px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  margin-right: 2px;
   padding: 0;
   border: 0;
-  border-radius: 3px;
+  border-radius: 4px;
   background: transparent;
-  color: var(--text-3);
-  font-size: calc(10px + var(--fs-bump));
+  color: var(--text-4);
+  font-size: 9px;
   line-height: 1;
   cursor: pointer;
   transition:
-    color 0.15s ease,
-    background 0.15s ease;
+    color 0.12s ease,
+    background 0.12s ease;
 }
 
 .folder-toggle:hover {
-  color: var(--primary);
-  background: var(--primary-weak);
+  background: rgba(16, 24, 40, 0.08);
+  color: var(--text-2);
 }
 
 .project-item {
+  position: relative;
   width: 100%;
   text-align: left;
   border: 1px solid transparent;
@@ -532,12 +554,34 @@ body.is-resizing-sidebar {
   opacity: 0.45;
 }
 
-.project-item.drop-before {
-  box-shadow: inset 0 2px 0 var(--primary);
+.project-item.drop-before::before,
+.project-item.drop-after::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--primary);
+  z-index: 2;
+  pointer-events: none;
 }
 
-.project-item.drop-after {
-  box-shadow: inset 0 -2px 0 var(--primary);
+.project-item.drop-before::before {
+  top: -2px;
+}
+
+.project-item.drop-after::after {
+  bottom: -2px;
+}
+
+/* 拖到项目列表空白处（根目录末尾）的插入线。 */
+.project-drop-end {
+  flex: none;
+  height: 2px;
+  margin: 1px 0;
+  border-radius: 2px;
+  background: var(--primary);
 }
 
 .project-item-top {
@@ -4695,15 +4739,21 @@ body.compact-ui .drawer-section {
 /* ================================================================== */
 
 .folder-label {
-  gap: 5px;
+  gap: 0;
 }
 
 .folder-label-name {
   flex: 1;
   min-width: 0;
+  margin-right: 4px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  cursor: pointer;
+}
+
+.folder-label .folder-action-btn + .folder-action-btn {
+  margin-left: 1px;
 }
 
 .folder-add-btn {
@@ -4733,8 +4783,7 @@ body.compact-ui .drawer-section {
   color: var(--primary);
 }
 
-.folder-label.is-drop-target,
-.folder-empty.is-drop-target {
+.folder-label.is-drop-target {
   background: var(--primary-weak);
   border-radius: 5px;
   color: var(--primary);
@@ -4742,34 +4791,7 @@ body.compact-ui .drawer-section {
   outline-offset: -1px;
 }
 
-.folder-empty {
-  padding: 4px 8px 5px 22px;
-  border: 1px dashed transparent;
-}
-
-/* 根目录拖放区：不拖动时完全不占位，避免建目录后列表顶部出现空白。 */
-.root-drop-zone {
-  display: none;
-  margin: 0 0 3px;
-  padding: 4px 8px;
-  border: 1px dashed var(--border);
-  border-radius: 5px;
-  color: var(--text-4);
-  font-size: calc(9.5px + var(--fs-bump));
-  text-align: center;
-  transition: background 0.15s, color 0.15s, border-color 0.15s;
-}
-
-.project-list:has(.row-dragging) .root-drop-zone {
-  display: block;
-}
-
-.root-drop-zone.is-over {
-  background: var(--primary-weak);
-  border-color: var(--primary);
-  color: var(--primary);
-  opacity: 1;
-}
+/* 项目拖回根目录：改由插入线实时提示位置，不再整体高亮容器。 */
 
 /* ================================================================== */
 /* 文件夹：拖动排序 + 改名 / 删除（本轮）                              */
@@ -7648,22 +7670,11 @@ tr.is-jump-target > td:first-child {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary) 45%, transparent);
 }
 
-.vt-root-drop {
-  flex: none;
-  margin: 6px 2px 2px;
-  padding: 8px 6px;
-  border: 1px dashed color-mix(in srgb, var(--primary) 45%, transparent);
-  border-radius: 8px;
-  background: var(--primary-weak);
-  color: var(--primary);
-  font-size: calc(11.5px + var(--fs-bump));
-  line-height: 1.4;
-  text-align: center;
-}
-
-.vt-root-drop.is-over {
-  border-style: solid;
-  background: color-mix(in srgb, var(--primary) 16%, #ffffff);
+/* 拖到侧栏空白处移回根目录：仅列表轻微高亮，不再显示文字提示。 */
+.side-vault-list.is-root-drop {
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary) 35%, transparent);
+  background: color-mix(in srgb, var(--primary) 5%, transparent);
 }
 
 .vault-export-warn p {
@@ -10350,46 +10361,57 @@ textarea.vault-recovery-key {
   border-top: 1px solid var(--border);
 }
 
-/* 表格 */
+/* 表格：与阅读视图（.vault-doc.markdown-text table）保持同一套尺寸与配色 */
 .vlp-table-wrap {
-  margin: 8px 0;
+  margin: 12px 0 16px;
   overflow-x: auto;
   cursor: pointer;
-  border: 1px solid var(--border);
-  border-radius: 8px;
 }
 
 .vlp-table {
-  width: 100%;
+  width: auto;
+  max-width: 100%;
   border-collapse: collapse;
+  table-layout: auto;
   font-size: 13px;
-  line-height: 1.6;
+  line-height: 1.8;
 }
 
 .vlp-table th,
 .vlp-table td {
-  padding: 6px 10px;
-  border-bottom: 1px solid var(--border-soft);
-  border-right: 1px solid var(--border-soft);
+  padding: 7px 10px;
+  border: 1px solid #d0d5dd;
   text-align: left;
   vertical-align: top;
   white-space: normal;
   word-break: break-word;
 }
 
-.vlp-table th:last-child,
-.vlp-table td:last-child {
-  border-right: 0;
-}
-
-.vlp-table tbody tr:last-child td {
-  border-bottom: 0;
-}
-
 .vlp-table th {
-  background: var(--surface-soft);
-  font-weight: 600;
-  color: var(--text);
+  background: #f2f4f7;
+  color: #344054;
+  font-weight: 650;
+}
+
+.vlp-table tbody tr:nth-child(even) td {
+  background: #fafbfc;
+}
+
+/* 整块 widget（表格 / Mermaid / 分割线）左侧补齐的源码行号 */
+.vlp-gutter-lines {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+}
+
+.vlp-gutter-lines span {
+  flex: none;
+  height: calc(14px * 1.8);
+  line-height: calc(14px * 1.8);
 }
 
 /* Mermaid */

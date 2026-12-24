@@ -953,7 +953,7 @@ function overviewDirOf(project: ProjectSummary): string {
   return parts.length > 1 ? parts.slice(0, -1).join('/') : '';
 }
 
-/** 与总览页左侧项目栏同一顺序：根目录项目在前，其余按文件夹顺序。 */
+/** 与总览页左侧项目栏同一顺序：文件夹分组在前，根目录项目在最后。 */
 function sortOverviewProjects(
   projects: ProjectSummary[],
   folders: string[],
@@ -965,8 +965,8 @@ function sortOverviewProjects(
       const dirA = overviewDirOf(a.project);
       const dirB = overviewDirOf(b.project);
       if (dirA !== dirB) {
-        if (!dirA) return -1;
-        if (!dirB) return 1;
+        if (!dirA) return 1;
+        if (!dirB) return -1;
         const rankA = rank.get(dirA);
         const rankB = rank.get(dirB);
         if (rankA !== undefined && rankB !== undefined) return rankA - rankB;

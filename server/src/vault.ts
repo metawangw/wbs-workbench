@@ -1527,10 +1527,7 @@ export async function moveNote(
   const targetBase = await uniqueFileNameIn(absTargetDir, titleFromFileName(currentBase));
   const targetRel = folder ? `${folder}/${targetBase}` : targetBase;
   await fs.rename(path.join(dir, ...hit.fileName.split('/')), path.join(absTargetDir, targetBase));
-  // 顺手清理被搬空的旧文件夹（仅删除空目录，不动其他文件）。
-  if (currentFolder) {
-    await pruneEmptyDirs(resolveFolderPath(dir, currentFolder));
-  }
+  // 移出资料后即使旧文件夹为空也保留，交由用户手动删除文件夹。
   const stat = await fs.stat(path.join(absTargetDir, targetBase));
   return {
     id: entry.duplicate ? duplicateNoteId(hit.parsed.fid, targetRel) : hit.parsed.fid,
