@@ -10,6 +10,7 @@ import { findTask, isLockedProjectStatus, type AppSettings } from '@wbs/shared';
 import { SIDEBAR_DEFAULT_WIDTH, useStore } from './store';
 import { groupBySection } from './lib/filters';
 import { DEFAULT_PRIVACY_MODE } from './lib/settings';
+import { matchesShortcut } from './lib/shortcuts';
 import Sidebar from './components/Sidebar';
 import Topbar from './components/Topbar';
 import ProjectView from './components/ProjectView';
@@ -62,8 +63,11 @@ export default function App() {
   const [privacyActive, setPrivacyActive] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
   // Auto-hide mode: the sidebar leaves the layout and only slides in while the
-  // pointer sits on the left edge (or on the panel itself).
+  // pointer sits on the left edge (or on the panel itself). The sidebar shortcut
+  // reveals it temporarily; moving into the panel or clicking outside dismisses
+  // that temporary state, while pressing the shortcut again also hides it.
   const [sidebarPeek, setSidebarPeek] = useState(false);
+  const [sidebarPeekPinned, setSidebarPeekPinned] = useState(false);
   const resizeRef = useRef<{ startX: number; startWidth: number } | null>(null);
 
   // Drag the 4px handle on the sidebar's right edge to widen/narrow it.
@@ -106,6 +110,7 @@ export default function App() {
   useEffect(() => {
     if (!sidebarAutoHide) {
       setSidebarPeek(false);
+      setSidebarPeekPinned(false);
       return;
     }
     // Track the pointer globally: opening is limited to the 12px edge strip,
@@ -119,19 +124,43 @@ export default function App() {
       const guard = sidebarOnRight ? 'wbs-focus-right-edge' : 'wbs-focus-left-edge';
       if (document.body.classList.contains(guard)) {
         setSidebarPeek(false);
+        setSidebarPeekPinned(false);
         return;
       }
       const x = event.clientX;
       const fromEdge = sidebarOnRight
         ? window.innerWidth - x
         : x;
+      // 快捷键调出后，指针在侧栏外移动不收起（避免从页面中央移向侧栏时半路消失）；
+      // 一旦进入侧栏就转为常规悬停态，之后移出侧栏即收起。
+      if (sidebarPeekPinned) {
+        if (fromEdge <= PANEL_WIDTH + 6) {
+          setSidebarPeekPinned(false);
+          setSidebarPeek(true);
+        }
+        return;
+      }
       setSidebarPeek((previous) =>
         previous ? fromEdge < PANEL_WIDTH + 6 : fromEdge <= EDGE,
       );
     };
     window.addEventListener('mousemove', onMove);
     return () => window.removeEventListener('mousemove', onMove);
-  }, [sidebarAutoHide, sidebarWidth, sidebarOnRight]);
+  }, [sidebarAutoHide, sidebarWidth, sidebarOnRight, sidebarPeekPinned]);
+
+  // 快捷键临时调出侧栏后，点击侧栏外任意位置即收起；点侧栏内不收起。
+  // 用捕获阶段，避免其他组件的 stopPropagation 吞掉这次点击。
+  useEffect(() => {
+    if (!sidebarAutoHide || !sidebarPeek) return;
+    const onMouseDown = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('.desktop-sidebar')) return;
+      setSidebarPeekPinned(false);
+      setSidebarPeek(false);
+    };
+    document.addEventListener('mousedown', onMouseDown, true);
+    return () => document.removeEventListener('mousedown', onMouseDown, true);
+  }, [sidebarAutoHide, sidebarPeek]);
 
   useEffect(() => {
     void init();
@@ -206,14 +235,10 @@ export default function App() {
       );
       const state = useStore.getState();
 
-      // r / R：总览页在「今日关注 / 历史快讯」之间切换，其他页面返回项目总览。
-      // 排除组合键以免拦下 Ctrl+R 刷新；Segmented 切换视图后焦点落在其内部隐藏 radio 上，
-      // 这个不算文本框，需放行。
+      // 返回总览（默认 r / R，可自定义）：总览页切换标签，其他页返回项目总览。
+      // Segmented 切换视图后焦点落在其内部隐藏 radio 上，这个不算文本框，需放行。
       if (
-        event.key.toLowerCase() === 'r' &&
-        !event.ctrlKey &&
-        !event.metaKey &&
-        !event.altKey &&
+        matchesShortcut(event, state.shortcuts.overview) &&
         (!inTextField || !!target?.closest('.ant-segmented-item-input'))
       ) {
         event.preventDefault();
@@ -230,13 +255,10 @@ export default function App() {
         return;
       }
 
-      // h / H 页面脱敏；脱敏态的任意键会在捕获阶段被拦截并解除，不会走到这里。
+      // 页面脱敏（默认 h / H，可自定义）；脱敏态的任意键会在捕获阶段被拦截并解除。
       if (
         privacyEnabled &&
-        event.key.toLowerCase() === 'h' &&
-        !event.ctrlKey &&
-        !event.metaKey &&
-        !event.altKey &&
+        matchesShortcut(event, state.shortcuts.privacy) &&
         !inTextField
       ) {
         event.preventDefault();
@@ -244,13 +266,10 @@ export default function App() {
         return;
       }
 
-      // f / F 显示或隐藏总览指标卡，仅项目总览页响应，与设置页开关联动（写入 appearance 持久化）。
+      // 总览指标卡（默认 g / G，可自定义），仅项目总览页响应，与设置页开关联动。
       if (
         state.page === 'overview' &&
-        event.key.toLowerCase() === 'f' &&
-        !event.ctrlKey &&
-        !event.metaKey &&
-        !event.altKey &&
+        matchesShortcut(event, state.shortcuts.kpis) &&
         !inTextField
       ) {
         event.preventDefault();
@@ -264,30 +283,39 @@ export default function App() {
         return;
       }
 
-      // v / V 返回最近打开的安全堡垒并展开侧栏安全堡垒；未解锁时进入解锁页，未启用安全堡垒时不响应。
-      if (
-        event.key.toLowerCase() === 'v' &&
-        !event.ctrlKey &&
-        !event.metaKey &&
-        !event.altKey &&
-        state.vault.enabled
-      ) {
+      // 侧边栏开关（默认 f / F，可自定义）：常驻与收起之间切换；自动隐藏模式下只在
+      // 「临时调出 / 隐藏」间切换，不改变自动隐藏模式本身，也不影响边缘悬停唤出。
+      if (matchesShortcut(event, state.shortcuts.sidebar)) {
+        event.preventDefault();
+        if (state.sidebarAutoHide) {
+          if (sidebarPeek || sidebarPeekPinned) {
+            setSidebarPeekPinned(false);
+            setSidebarPeek(false);
+          } else {
+            setSidebarPeekPinned(true);
+            setSidebarPeek(true);
+          }
+        } else {
+          state.toggleSidebar();
+        }
+        return;
+      }
+
+      // 返回安全堡垒（默认 v / V，可自定义）；未解锁时进入解锁页，未启用安全堡垒时不响应。
+      if (matchesShortcut(event, state.shortcuts.vault) && state.vault.enabled) {
         event.preventDefault();
         state.revealSidebarSection('vault');
         if (state.page !== 'vault') state.enterVault();
         return;
       }
 
-      if (event.key === '/' && !state.drawerTaskId) {
+      if (matchesShortcut(event, state.shortcuts.search) && !state.drawerTaskId) {
         event.preventDefault();
         document.getElementById('task-search')?.focus();
       }
 
       if (
-        event.key.toLowerCase() === 'n' &&
-        !event.ctrlKey &&
-        !event.metaKey &&
-        !event.altKey &&
+        matchesShortcut(event, state.shortcuts.newTask) &&
         !state.drawerTaskId &&
         !state.createDraft.open &&
         state.project &&
@@ -310,7 +338,7 @@ export default function App() {
 
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [privacyEnabled]);
+  }, [privacyEnabled, sidebarPeek, sidebarPeekPinned]);
 
   // 关闭脱敏功能时立刻恢复页面。
   useEffect(() => {

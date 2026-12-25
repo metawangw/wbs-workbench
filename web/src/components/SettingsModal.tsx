@@ -20,12 +20,20 @@ import {
   DeleteOutlined,
   DownOutlined,
   FolderOpenOutlined,
+  OrderedListOutlined,
   PlusOutlined,
   ReloadOutlined,
   SettingOutlined,
   TagsOutlined,
 } from '@ant-design/icons';
 import { useStore } from '../store';
+import {
+  DEFAULT_SHORTCUTS,
+  SHORTCUT_DEFS,
+  formatShortcut,
+  normalizeShortcutKey,
+  type ShortcutId,
+} from '../lib/shortcuts';
 import DirPicker from './DirPicker';
 import ImaSettingsPane from './ImaSettingsPane';
 import VaultSettingsCard from './VaultSettingsCard';
@@ -79,7 +87,7 @@ import {
   type TaskStatusDef,
 } from '../lib/settings';
 
-type Section = 'general' | 'appearance' | 'sync' | 'statuses' | 'brand';
+type Section = 'general' | 'shortcuts' | 'appearance' | 'sync' | 'statuses' | 'brand';
 
 const SECTIONS: Array<{
   key: Section;
@@ -92,6 +100,12 @@ const SECTIONS: Array<{
     label: '常规',
     keywords: '目录 数据源 路径 构建 脱敏 隐私 防窥 快捷键 H 计时器 自动 雾幕 暗化',
     icon: <AppstoreOutlined />,
+  },
+  {
+    key: 'shortcuts',
+    label: '快捷键',
+    keywords: '快捷键 按键 自定义 键位 恢复默认 返回总览 脱敏 指标卡 侧边栏 安全堡垒 搜索 新建任务',
+    icon: <OrderedListOutlined />,
   },
   {
     key: 'appearance',
@@ -615,16 +629,67 @@ export default function SettingsModal() {
   const setStatuses = useStore((state) => state.setStatuses);
   const taskStatuses = useStore((state) => state.taskStatuses);
   const setTaskStatuses = useStore((state) => state.setTaskStatuses);
+  const shortcuts = useStore((state) => state.shortcuts);
+  const setShortcut = useStore((state) => state.setShortcut);
+  const resetShortcut = useStore((state) => state.resetShortcut);
+  const resetShortcuts = useStore((state) => state.resetShortcuts);
   const { message } = AntApp.useApp();
 
   const [section, setSection] = useState<Section>('general');
   const [dirInput, setDirInput] = useState(dataDir || '');
   const [dirSaving, setDirSaving] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [recording, setRecording] = useState<ShortcutId | null>(null);
 
   useEffect(() => {
     if (settingsOpen) setDirInput(dataDir || '');
   }, [settingsOpen, dataDir]);
+
+  // 捕获阶段录制单键，避免改动键位时误触发应用快捷键。
+  useEffect(() => {
+    if (!recording) return;
+    if (SHORTCUT_DEFS.find((def) => def.id === recording)?.readOnly) {
+      setRecording(null);
+      return;
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.key === 'Escape') {
+        setRecording(null);
+        return;
+      }
+      if (event.ctrlKey || event.metaKey || event.altKey) {
+        message.warning('仅支持单键');
+        return;
+      }
+      const key = normalizeShortcutKey(event.key);
+      if (!key) {
+        message.warning('请按字母、数字或符号键');
+        return;
+      }
+      const conflict = SHORTCUT_DEFS.find(
+        (def) => def.id !== recording && shortcuts[def.id] === key,
+      );
+      if (conflict) {
+        message.warning(`与「${conflict.label}」冲突`);
+        setRecording(null);
+        return;
+      }
+      if (setShortcut(recording, key)) message.success('快捷键已更新');
+      setRecording(null);
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (!target?.closest('.ob-key-btn')) setRecording(null);
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('pointerdown', onPointerDown, true);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('pointerdown', onPointerDown, true);
+    };
+  }, [recording, shortcuts, setShortcut, message]);
 
   const submitDir = async () => {
     const value = dirInput.trim();
@@ -874,6 +939,48 @@ export default function SettingsModal() {
             </div>
           ) : null}
 
+          {section === 'shortcuts' ? (
+            <div className="settings-pane ob-pane">
+              <SectionCard title="快捷键">
+                {SHORTCUT_DEFS.map((def) => {
+                  const value = shortcuts[def.id];
+                  const readOnly = def.readOnly === true;
+                  return (
+                    <SettingRow key={def.id} title={def.label} desc={def.desc}>
+                      <button
+                        type="button"
+                        className={`ob-key-btn${recording === def.id ? ' is-recording' : ''}${readOnly ? ' is-readonly' : ''}`}
+                        disabled={readOnly}
+                        onClick={() =>
+                          setRecording(recording === def.id ? null : def.id)
+                        }
+                        title={readOnly ? '固定快捷键，不可修改' : '点击后按新键，Esc 取消'}
+                      >
+                        {recording === def.id ? '请按键…' : formatShortcut(value)}
+                      </button>
+                      {!readOnly && value !== DEFAULT_SHORTCUTS[def.id] ? (
+                        <Tooltip title="恢复默认">
+                          <button
+                            type="button"
+                            className="ob-color-reset"
+                            aria-label={`恢复${def.label}默认按键`}
+                            onClick={() => resetShortcut(def.id)}
+                          >
+                            <ReloadOutlined />
+                          </button>
+                        </Tooltip>
+                      ) : null}
+                    </SettingRow>
+                  );
+                })}
+                <div className="ob-card-foot marker-foot">
+                  <span className="marker-foot-hint">点击按键后按新键，Esc 取消</span>
+                  <Button onClick={resetShortcuts}>恢复默认</Button>
+                </div>
+              </SectionCard>
+            </div>
+          ) : null}
+
           {section === 'appearance' ? (
             <div className="settings-pane ob-pane">
               <SectionCard title="主题">
@@ -926,7 +1033,7 @@ export default function SettingsModal() {
                 </SettingRow>
                 <SettingRow
                   title="显示总览指标卡"
-                  desc="关闭后项目总览顶部不再显示项目、任务、未完成、超时四个统计；快捷键 f / F 可切换"
+                  desc="关闭后项目总览顶部不再显示项目、任务、未完成、超时四个统计；快捷键可切换"
                 >
                   <Switch
                     checked={appearance.showOverviewKpis !== false}

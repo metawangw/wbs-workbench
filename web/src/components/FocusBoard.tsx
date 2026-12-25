@@ -32,12 +32,6 @@ import { InlineMarkdown } from './atoms';
 /** 鼠标进入看板左右多少像素内才显现对应滚动按钮。 */
 const SCROLL_EDGE_ZONE = 72;
 
-/** 每帧滚动像素数：约 96px/s，慢到能看清贴纸内容。 */
-const SCROLL_STEP = 1.6;
-
-/** 点击箭头后切换到快速档的倍数（约 336px/s）。 */
-const SCROLL_FAST_MULTIPLIER = 3.5;
-
 /** Soft paper colours used when a sticker has no explicit background. */
 const PAPER_COLORS = [
   '#FFF3C4',
@@ -288,59 +282,60 @@ export default function FocusBoard({
   const sidebarOnRight = useStore(
     (state) => (state.appearance.sidebarPosition ?? 'left') === 'right',
   );
+  const sidebarCollapsed = useStore((state) => state.sidebarCollapsed);
+  const sidebarAutoHide = useStore((state) => state.sidebarAutoHide);
+  const sidebarWidth = useStore((state) => state.sidebarWidth);
   // 侧栏停靠侧的滚动按钮与自动隐藏热区重叠，需通知 App 暂缓 peek。
   const guardClass = sidebarOnRight ? 'wbs-focus-right-edge' : 'wbs-focus-left-edge';
   const columns = projects.filter((project) => (project.focusTasks?.length ?? 0) > 0);
 
   const wrapRef = useRef<HTMLDivElement>(null);
   const boardRef = useRef<HTMLDivElement>(null);
-  const rafRef = useRef<number | null>(null);
-  const speedRef = useRef(SCROLL_STEP);
+  const pointerXRef = useRef<number | null>(null);
   const [overflow, setOverflow] = useState(false);
   const [edge, setEdge] = useState<ScrollEdge>(null);
-  const [fast, setFast] = useState(false);
 
-  // 速度放在 ref 里，正在运行的 rAF 循环下一帧即可生效。
-  useEffect(() => {
-    speedRef.current = fast ? SCROLL_STEP * SCROLL_FAST_MULTIPLIER : SCROLL_STEP;
-  }, [fast]);
-
-  const stopScroll = useCallback(() => {
-    if (rafRef.current !== null) {
-      cancelAnimationFrame(rafRef.current);
-      rafRef.current = null;
-    }
+  // 按钮垂直居中于视口（position: fixed; top: 50%），水平位置仍贴合看板左右边缘。
+  const syncButtonBounds = useCallback(() => {
+    const wrap = wrapRef.current;
+    if (!wrap) return;
+    const rect = wrap.getBoundingClientRect();
+    wrap.style.setProperty('--focus-scroll-left', `${rect.left + 24}px`);
+    wrap.style.setProperty('--focus-scroll-right', `${window.innerWidth - rect.right + 10}px`);
   }, []);
 
-  const startScroll = useCallback(
-    (direction: -1 | 1) => {
-      if (rafRef.current !== null) return;
-      const tick = () => {
-        const board = boardRef.current;
-        if (!board) {
-          stopScroll();
-          return;
-        }
-        const max = board.scrollWidth - board.clientWidth;
-        const next = Math.max(0, Math.min(max, board.scrollLeft + direction * speedRef.current));
-        board.scrollLeft = next;
-        if ((direction < 0 && next <= 0) || (direction > 0 && next >= max)) {
-          stopScroll();
-          return;
-        }
-        rafRef.current = requestAnimationFrame(tick);
-      };
-      rafRef.current = requestAnimationFrame(tick);
+  const computeEdge = useCallback(
+    (clientX: number | null): ScrollEdge => {
+      const wrap = wrapRef.current;
+      const board = boardRef.current;
+      if (!wrap || !board || clientX === null) {
+        document.body.classList.remove('wbs-focus-left-edge', 'wbs-focus-right-edge');
+        return null;
+      }
+      const rect = wrap.getBoundingClientRect();
+      const x = clientX - rect.left;
+      const max = board.scrollWidth - board.clientWidth;
+      const canLeft = board.scrollLeft > 1;
+      const canRight = board.scrollLeft < max - 1;
+      const inLeftZone = canLeft && x <= SCROLL_EDGE_ZONE;
+      const inRightZone = canRight && x >= rect.width - SCROLL_EDGE_ZONE;
+      // 只有停靠侧那一端的滚动按钮真的会出现时，才通知 App 暂缓侧栏 peek。
+      const guardActive = sidebarOnRight ? inRightZone : inLeftZone;
+      if (guardActive) document.body.classList.add(guardClass);
+      else document.body.classList.remove(guardClass);
+      if (inLeftZone) return 'left';
+      if (inRightZone) return 'right';
+      return null;
     },
-    [stopScroll],
+    [guardClass, sidebarOnRight],
   );
 
   useEffect(
     () => () => {
-      stopScroll();
+      pointerXRef.current = null;
       document.body.classList.remove('wbs-focus-left-edge', 'wbs-focus-right-edge');
     },
-    [stopScroll],
+    [],
   );
 
   // 切换停靠侧时清掉上一次留下的标记，避免另一侧热区被永久抑制。
@@ -350,15 +345,28 @@ export default function FocusBoard({
     );
   }, [sidebarOnRight]);
 
+  // 侧栏显隐/宽度/停靠侧变化会挪动看板水平位置，下一帧同步按钮水平坐标。
+  useEffect(() => {
+    const frame = requestAnimationFrame(syncButtonBounds);
+    return () => cancelAnimationFrame(frame);
+  }, [sidebarOnRight, sidebarCollapsed, sidebarAutoHide, sidebarWidth, syncButtonBounds]);
+
   // 只有内容真的溢出时才渲染按钮；容器或列宽变化时重算。
   useEffect(() => {
     const board = boardRef.current;
     const wrap = wrapRef.current;
     if (!board || !wrap) return;
     const measure = () => {
+      syncButtonBounds();
       const next = board.scrollWidth > board.clientWidth + 1;
       setOverflow(next);
-      if (!next) setEdge(null);
+      if (!next) {
+        setEdge(null);
+        document.body.classList.remove('wbs-focus-left-edge', 'wbs-focus-right-edge');
+        return;
+      }
+      // 平滑滚动过程中同步刷新按钮显隐，避免已到尽头仍显示按钮。
+      setEdge(computeEdge(pointerXRef.current));
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -371,49 +379,29 @@ export default function FocusBoard({
       board.removeEventListener('scroll', measure);
       window.removeEventListener('resize', measure);
     };
-  }, [columns.length, focusCardWidth]);
+  }, [columns.length, focusCardWidth, computeEdge, syncButtonBounds]);
 
   const handlePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
-    const wrap = wrapRef.current;
-    if (!wrap) return;
-    const rect = wrap.getBoundingClientRect();
-    const x = event.clientX - rect.left;
-    const board = boardRef.current;
-    if (!board || !overflow) {
+    pointerXRef.current = event.clientX;
+    if (!overflow) {
       setEdge(null);
       document.body.classList.remove('wbs-focus-left-edge', 'wbs-focus-right-edge');
       return;
     }
-    const max = board.scrollWidth - board.clientWidth;
-    const canLeft = board.scrollLeft > 1;
-    const canRight = board.scrollLeft < max - 1;
-    const inLeftZone = canLeft && x <= SCROLL_EDGE_ZONE;
-    const inRightZone = canRight && x >= rect.width - SCROLL_EDGE_ZONE;
-    // 只有停靠侧那一端的滚动按钮真的会出现时，才通知 App 暂缓侧栏 peek。
-    const guardActive = sidebarOnRight ? inRightZone : inLeftZone;
-    if (guardActive) document.body.classList.add(guardClass);
-    else document.body.classList.remove(guardClass);
-
-    let next: ScrollEdge = null;
-    if (inLeftZone) next = 'left';
-    else if (inRightZone) next = 'right';
-    setEdge(next);
+    setEdge(computeEdge(event.clientX));
   };
 
   const handlePointerLeave = () => {
+    pointerXRef.current = null;
     setEdge(null);
     document.body.classList.remove('wbs-focus-left-edge', 'wbs-focus-right-edge');
-    stopScroll();
   };
 
-  // 键盘兜底：Enter/Space 步进一列；鼠标点击已由 pointerenter 接管，不重复步进。
-  const stepColumn = (direction: -1 | 1) => {
+  // 点击左右按钮：平滑滚动半屏。
+  const scrollHalf = (direction: -1 | 1) => {
     const board = boardRef.current;
     if (!board) return;
-    const width = Number.parseFloat(
-      getComputedStyle(board).getPropertyValue('--focus-card-width'),
-    ) || 272;
-    board.scrollBy({ left: direction * width, behavior: 'smooth' });
+    board.scrollBy({ left: (direction * board.clientWidth) / 2, behavior: 'smooth' });
   };
 
   if (columns.length === 0) {
@@ -480,35 +468,19 @@ export default function FocusBoard({
         <>
           <button
             type="button"
-            className={`focus-scroll focus-scroll-left${
-              edge === 'left' ? ' is-visible' : ''
-            }${fast ? ' is-fast' : ''}`}
-            aria-label={fast ? '向左滚动今日关注（快速，点击恢复常速）' : '向左滚动今日关注（点击加速）'}
-            title={fast ? '快速滚动中，点击恢复常速' : '点击切换到快速滚动'}
-            onPointerEnter={() => startScroll(-1)}
-            onPointerLeave={stopScroll}
-            onPointerCancel={stopScroll}
-            onClick={(event) => {
-              if (event.detail === 0) stepColumn(-1);
-              else setFast((previous) => !previous);
-            }}
+            className={`focus-scroll focus-scroll-left${edge === 'left' ? ' is-visible' : ''}`}
+            aria-label="向左移动半屏"
+            title="向左移动半屏"
+            onClick={() => scrollHalf(-1)}
           >
             <LeftOutlined />
           </button>
           <button
             type="button"
-            className={`focus-scroll focus-scroll-right${
-              edge === 'right' ? ' is-visible' : ''
-            }${fast ? ' is-fast' : ''}`}
-            aria-label={fast ? '向右滚动今日关注（快速，点击恢复常速）' : '向右滚动今日关注（点击加速）'}
-            title={fast ? '快速滚动中，点击恢复常速' : '点击切换到快速滚动'}
-            onPointerEnter={() => startScroll(1)}
-            onPointerLeave={stopScroll}
-            onPointerCancel={stopScroll}
-            onClick={(event) => {
-              if (event.detail === 0) stepColumn(1);
-              else setFast((previous) => !previous);
-            }}
+            className={`focus-scroll focus-scroll-right${edge === 'right' ? ' is-visible' : ''}`}
+            aria-label="向右移动半屏"
+            title="向右移动半屏"
+            onClick={() => scrollHalf(1)}
           >
             <RightOutlined />
           </button>

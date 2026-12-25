@@ -3713,28 +3713,6 @@ body.ov-col-resizing {
   gap: 8px;
 }
 
-/* 菜单项右侧的快捷键标记（如「新建任务  +」）。 */
-.menu-item-row {
-  display: flex;
-  align-items: center;
-  gap: 24px;
-  min-width: 148px;
-}
-
-.menu-kbd {
-  margin-left: auto;
-  min-width: 18px;
-  padding: 0 5px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: var(--surface-muted);
-  font-family: var(--font-mono);
-  font-size: calc(10px + var(--fs-bump));
-  line-height: 16px;
-  text-align: center;
-  color: var(--text-4);
-}
-
 .modal-sub {
   font-size: calc(10px + var(--fs-bump));
   font-weight: 400;
@@ -5174,6 +5152,45 @@ body.compact-ui .drawer-section {
   cursor: not-allowed;
 }
 
+/* 设置 → 快捷键：单键捕获按钮 */
+.ob-key-btn {
+  min-width: 44px;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: calc(11px + var(--fs-bump));
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.ob-key-btn:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+.ob-key-btn.is-recording {
+  border-color: var(--primary);
+  background: var(--primary-weak);
+  color: var(--primary);
+  font-weight: 500;
+}
+
+.ob-key-btn.is-readonly:disabled {
+  opacity: 1;
+  border-color: var(--border-soft);
+  background: var(--surface-soft);
+  color: var(--text-4);
+  cursor: default;
+}
+
+.ob-key-btn + .ob-color-reset {
+  margin-left: 6px;
+}
+
 /* 设置 → 今日关注 · 线条粗细滑块 */
 .ob-line-width-slider {
   width: 200px;
@@ -5694,13 +5711,13 @@ body.compact-ui .drawer-section {
 
 /* ---- 贴纸看板 ---- */
 
-/* 左右滚动按钮挂在外层非滚动容器上，跟随看板中部但不受横向滚动影响。 */
+/* 左右滚动按钮垂直居中于视口（自适应屏幕高度），水平位置跟随看板左右边缘。 */
 .focus-board-wrap {
   position: relative;
 }
 
 .focus-scroll {
-  position: absolute;
+  position: fixed;
   top: 50%;
   z-index: 6;
   display: flex;
@@ -5737,20 +5754,13 @@ body.compact-ui .drawer-section {
   color: var(--primary);
 }
 
-/* 点击切换后的快速档：用主色底明确标示当前状态。 */
-.focus-scroll.is-fast {
-  border-color: var(--primary);
-  background: var(--primary-weak);
-  color: var(--primary);
-}
-
 /* 大于自动隐藏侧栏的 14px 热区，避免鼠标落到按钮上时误唤出侧栏。 */
 .focus-scroll-left {
-  left: 24px;
+  left: var(--focus-scroll-left, 24px);
 }
 
 .focus-scroll-right {
-  right: 10px;
+  right: var(--focus-scroll-right, 10px);
 }
 
 /* 触屏没有 hover，保留原生滑动即可。 */
@@ -8464,17 +8474,29 @@ textarea.vault-recovery-key {
   color: #1f2329;
 }
 
+/* 行内代码与编辑视图 .vlp-inline-code 共用同一套配色：纯黑文字 + 浅灰蓝芯片 + 极细内描边。 */
+.vault-doc.markdown-text :not(pre) > code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #eef2f6;
+  color: #000;
+  font-size: 13px;
+  box-shadow: inset 0 0 0 1px rgba(51, 65, 85, 0.08);
+}
+
+/* 阅读视图代码块与编辑视图 .vlp-code-line 卡片（方案 A）共用同一套外观。 */
 .vault-doc.markdown-text pre {
   margin: 12px 0 14px;
-  padding: 12px 14px;
-  border: 1px solid #e5e6eb;
-  border-radius: 6px;
-  background: #f7f8fa;
+  padding: 10px;
+  border: 1px solid #d7e0ea;
+  border-radius: 8px;
+  background: #eef2f6;
 }
 
 .vault-doc.markdown-text pre code {
   padding: 0;
   background: transparent;
+  color: #000;
   font-size: 13px;
 }
 
@@ -8482,8 +8504,27 @@ textarea.vault-recovery-key {
   margin: 12px 0;
   padding: 8px 14px;
   border-left: 3px solid #d0d5dd;
-  background: #fafbfc;
-  color: #646a73;
+  background: #eef2f6;
+  color: #000;
+}
+
+.vault-doc.markdown-text blockquote strong {
+  color: #000;
+}
+
+/* 引用块首尾子元素去掉默认外边距：上、下留白都等于 blockquote 的 8px padding（此前末段 p 的 12px 下边距叠在 8px 上，下方空白偏大）。 */
+.vault-doc.markdown-text blockquote > :first-child {
+  margin-top: 0;
+}
+
+.vault-doc.markdown-text blockquote > :last-child {
+  margin-bottom: 0;
+}
+
+/* 引用块内空格按源码原样渲染（所见即所得，与编辑视图 / 代码块一致）：连续空格、行首空格、行尾空格都不折叠，长行仍自动换行。
+   只作用于内容元素（p / li / 标题 / 单元格），避免 blockquote 内块级标签之间的换行文本节点在空白保留模式下产生额外空行。 */
+.vault-doc.markdown-text blockquote :is(p, li, h1, h2, h3, h4, h5, h6, td, th) {
+  white-space: break-spaces;
 }
 
 .vault-doc.markdown-text img {
@@ -9971,9 +10012,9 @@ textarea.vault-recovery-key {
   word-break: break-word;
 }
 
-/* 行内元素 */
+/* 行内元素：字重 / 颜色 / 高亮与阅读视图 .vault-doc.markdown-text 下的 strong / del / a / mark 对齐 */
 .vlp-strong {
-  font-weight: 700;
+  font-weight: 600;
   color: inherit;
 }
 
@@ -9983,50 +10024,53 @@ textarea.vault-recovery-key {
 
 .vlp-strike {
   text-decoration: line-through;
-  color: var(--text-3);
+  color: var(--text-4);
 }
 
 .vlp-inline-code {
   font-family: var(--font-mono);
-  font-size: 0.92em;
+  font-size: 13px;
   padding: 1px 5px;
   border-radius: 4px;
-  background: #f2f4f7;
-  color: #c7254e;
+  background: #eef2f6;
+  color: #000;
+  box-shadow: inset 0 0 0 1px rgba(51, 65, 85, 0.08);
 }
 
 .vlp-link {
-  color: var(--primary);
+  color: #3370ff;
+  text-decoration: none;
+}
+
+.vlp-link:hover {
   text-decoration: underline;
-  text-decoration-color: rgba(37, 99, 235, 0.4);
-  text-underline-offset: 2px;
 }
 
 .vlp-hl {
   background: #ffe58f;
-  border-radius: 3px;
-  padding: 0 1px;
-  color: inherit;
+  color: #1f2937;
+  padding: 1px 4px;
+  border-radius: 4px;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
 }
 
 .vlp-list-mark {
-  color: var(--text-3);
-  font-weight: 600;
+  color: inherit;
+  font-weight: 400;
 }
 
 .vlp-bullet {
   display: inline-block;
   min-width: 0.7em;
-  color: var(--text-3);
-  font-weight: 700;
+  color: inherit;
+  font-weight: 400;
   cursor: text;
 }
 
 .vlp-task-box {
-  width: 14px;
-  height: 14px;
-  margin: 0 2px 0 0;
-  vertical-align: -2px;
+  margin: 0 6px 0 0;
+  vertical-align: -1px;
   accent-color: var(--primary);
   cursor: pointer;
 }
@@ -10074,32 +10118,94 @@ textarea.vault-recovery-key {
 }
 
 .vault-cm-host .cm-line.vlp-quote {
+  /* 阅读视图：border-left 3px + padding-left 14px，正文列起点 24px → 24 + 3 + 14 = 41px */
+  padding-left: 41px !important;
+  color: #000;
+  z-index: 0;
+}
+
+.vault-cm-host .cm-line.vlp-quote.vlp-quote-first {
+  padding-top: 8px;
+}
+
+.vault-cm-host .cm-line.vlp-quote.vlp-quote-last {
+  padding-bottom: 8px;
+}
+
+.vault-cm-host .cm-line.vlp-quote::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 24px;
+  right: 44px;
   border-left: 3px solid #d0d5dd;
-  padding-left: 12px !important;
-  color: var(--text-3);
-  background: rgba(249, 250, 251, 0.7);
+  background: #eef2f6;
+  z-index: -1;
+  pointer-events: none;
 }
 
 .vault-cm-host .cm-line.vlp-li {
-  padding-left: 2px;
+  /* 阅读视图 ul/ol padding-left 22px：正文列 24px + 22px = 46px 文本起点，扣除圆点/序号宽度后取 33px */
+  padding-left: 33px;
 }
 
 .vault-cm-host .cm-line.vlp-task-line {
-  padding-left: 2px;
+  /* 阅读视图任务项 li list-style:none + margin-left -18px：复选框约在正文列右侧 4px */
+  padding-left: 24px;
 }
 
 .vault-cm-host .cm-line.vlp-code-line {
   font-family: var(--font-mono);
   font-size: 13px;
-  line-height: 1.65;
-  background: #f7f8fa;
-  color: #344054;
-  padding-left: 10px !important;
-  padding-right: 10px !important;
+  line-height: 1.6;
+  color: #000;
+  z-index: 0;
 }
 
-.vault-cm-host .cm-line.vlp-code-line:first-of-type {
-  border-radius: 6px 6px 0 0;
+/* 代码块卡片（方案 A）：底色 #eef2f6（与行内代码一致）+ 1px #d7e0ea 描边 + 8px 圆角，与阅读视图代码块同一套外观。
+   底色与描边由 ::before 绘制并向正文列两侧各外扩 11px（内边距与阅读视图 pre 的 10px 一致）：文字与正文左对齐，选区只覆盖文字列，不会多选 padding。
+   每行只画左右边线，首行/末行补上下边线与圆角，多行拼成一张完整的卡片。 */
+.vault-cm-host .cm-line.vlp-code-line::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 13px;
+  right: 33px;
+  background: #eef2f6;
+  border-left: 1px solid #d7e0ea;
+  border-right: 1px solid #d7e0ea;
+  z-index: -1;
+  pointer-events: none;
+}
+
+.vault-cm-host .cm-line.vlp-code-line.vlp-code-first {
+  padding-top: 10px;
+}
+
+.vault-cm-host .cm-line.vlp-code-line.vlp-code-first::before {
+  border-top: 1px solid #d7e0ea;
+  border-top-left-radius: 8px;
+  border-top-right-radius: 8px;
+}
+
+.vault-cm-host .cm-line.vlp-code-line.vlp-code-last {
+  padding-bottom: 10px;
+}
+
+.vault-cm-host .cm-line.vlp-code-line.vlp-code-last::before {
+  border-bottom: 1px solid #d7e0ea;
+  border-bottom-left-radius: 8px;
+  border-bottom-right-radius: 8px;
+}
+
+/* .cm-content 横向留白移入 .cm-line 后，直接挂在 content 下的块级 widget 需要补回左右留白。 */
+.vault-cm-host .cm-content > .vlp-hr,
+.vault-cm-host .cm-content > .vlp-table-wrap,
+.vault-cm-host .cm-content > .vlp-mermaid {
+  margin-left: 24px;
+  margin-right: 44px;
 }
 
 /* 图片卡片 */
@@ -10278,7 +10384,7 @@ textarea.vault-recovery-key {
 
 .vlp-fold-btn {
   position: absolute;
-  left: -22px;
+  left: 2px;
   top: 50%;
   transform: translateY(-50%);
   z-index: 6;
@@ -10358,7 +10464,7 @@ textarea.vault-recovery-key {
 .vlp-hr hr {
   margin: 0;
   border: 0;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid #e5e6eb;
 }
 
 /* 表格：与阅读视图（.vault-doc.markdown-text table）保持同一套尺寸与配色 */
@@ -10366,6 +10472,7 @@ textarea.vault-recovery-key {
   margin: 12px 0 16px;
   overflow-x: auto;
   cursor: pointer;
+  letter-spacing: 0.01em;
 }
 
 .vlp-table {
@@ -10397,6 +10504,50 @@ textarea.vault-recovery-key {
   background: #fafbfc;
 }
 
+/* 单元格内由 marked 渲染的行内 HTML（代码 / 加粗 / 链接 / 高亮 / 删除线 / 斜体），
+   与阅读视图 .vault-doc.markdown-text 下对应元素同一套配色与字号。 */
+.vlp-table em {
+  font-style: italic;
+}
+
+.vlp-table strong {
+  color: #1f2329;
+  font-weight: 600;
+}
+
+.vlp-table del {
+  color: #98a2b3;
+}
+
+.vlp-table a {
+  color: #3370ff;
+  text-decoration: none;
+}
+
+.vlp-table a:hover {
+  text-decoration: underline;
+}
+
+.vlp-table code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #eef2f6;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: #000;
+  box-shadow: inset 0 0 0 1px rgba(51, 65, 85, 0.08);
+  white-space: nowrap;
+}
+
+.vlp-table mark {
+  background: #ffe58f;
+  color: #1f2937;
+  padding: 1px 4px;
+  border-radius: 4px;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
 /* 整块 widget（表格 / Mermaid / 分割线）左侧补齐的源码行号 */
 .vlp-gutter-lines {
   display: flex;
@@ -10414,38 +10565,49 @@ textarea.vault-recovery-key {
   line-height: calc(14px * 1.8);
 }
 
-/* Mermaid */
+/* Mermaid：容器与失败态样式与阅读视图 .vault-mermaid 对齐 */
 .vlp-mermaid {
-  margin: 8px 0;
-  padding: 10px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface);
+  margin-top: 14px;
+  margin-bottom: 16px;
+  padding: 14px 12px;
+  border: 1px solid #e5e6eb;
+  border-radius: 6px;
+  background: #fff;
   cursor: pointer;
   overflow-x: auto;
+  text-align: center;
+}
+
+.vlp-mermaid.is-error {
+  padding: 12px 14px;
+  background: #fafbfc;
+  text-align: left;
 }
 
 .vlp-mermaid-loading {
-  font-size: 12px;
-  color: var(--text-3);
+  font-size: 14px;
+  color: #667085;
 }
 
 .vlp-mermaid-error {
-  font-size: 12px;
-  color: var(--p1);
+  margin-bottom: 8px;
+  font-size: 14px;
+  line-height: 1.6;
+  color: #b42318;
 }
 
 .vlp-mermaid pre {
-  margin: 6px 0 0;
+  margin: 0;
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: 12.5px;
+  line-height: 1.7;
   white-space: pre-wrap;
-  color: var(--text-2);
+  color: #475467;
+  text-align: left;
 }
 
 .vlp-mermaid-svg svg {
-  display: block;
+  display: inline-block;
   max-width: 100%;
   height: auto;
-  margin: 0 auto;
 }

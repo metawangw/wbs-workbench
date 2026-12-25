@@ -28,21 +28,36 @@ import { blockWidgetLineNumbers } from './widgets';
 /** Live Preview 与源码视图切换用 Compartment。 */
 export const livePreviewCompartment = new Compartment();
 
-export const livePreviewExt: Extension = livePreviewExtension;
-/** 源码视图：纯 Markdown 源码，不渲染图片与行内样式；标题与图片源码支持折叠。 */
-export const sourceModeExt: Extension = [imageSourceFoldingExtension()];
-
-const vaultHighlight = HighlightStyle.define([
+const sharedHighlight = [
   { tag: tags.heading, fontWeight: '700' },
   { tag: tags.emphasis, fontStyle: 'italic' },
   { tag: tags.strong, fontWeight: '700' },
   { tag: tags.strikethrough, textDecoration: 'line-through' },
-  { tag: tags.link, color: 'var(--primary)' },
-  { tag: tags.url, color: 'var(--primary)' },
   { tag: tags.monospace, fontFamily: 'var(--font-mono)' },
   { tag: tags.quote, color: 'var(--text-3)' },
   { tag: tags.processingInstruction, color: 'var(--text-4)' },
+];
+
+/** 源码视图保留 Markdown 链接蓝色。 */
+const vaultSourceHighlight = HighlightStyle.define([
+  ...sharedHighlight,
+  { tag: tags.link, color: 'var(--primary)' },
+  { tag: tags.url, color: 'var(--primary)' },
 ]);
+
+/**
+ * Live Preview 不再用 tags.link 上色：Lezer 会把没有目标的 `[方括号]` 也解析成
+ * Link 节点，若按 tag 着色会像阅读视图那样把它显示成蓝色；真链接已由 .vlp-link
+ * 装饰标记着色，这里省掉 tag 颜色即可让无目标方括号保持正文色。
+ */
+const vaultLiveHighlight = HighlightStyle.define(sharedHighlight);
+
+export const livePreviewExt: Extension = [syntaxHighlighting(vaultLiveHighlight), livePreviewExtension];
+/** 源码视图：纯 Markdown 源码，不渲染图片与行内样式；标题与图片源码支持折叠。 */
+export const sourceModeExt: Extension = [
+  syntaxHighlighting(vaultSourceHighlight),
+  imageSourceFoldingExtension(),
+];
 
 /**
  * 基础扩展：行号、历史、Markdown（GFM：表格 / 任务清单 / 删除线）、换行、搜索与快捷键。
@@ -60,7 +75,6 @@ export function buildVaultBaseExtensions(options: {
     history(),
     EditorView.lineWrapping,
     markdown({ base: markdownLanguage }),
-    syntaxHighlighting(vaultHighlight),
     search({ top: true }),
     EditorState.phrases.of({
       Find: '查找',

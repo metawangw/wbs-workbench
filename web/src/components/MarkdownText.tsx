@@ -13,6 +13,20 @@ const markdown = new Marked({
     image(token) {
       return imageHtml(token.href, token.text ?? '', token.title ?? undefined);
     },
+    br(token) {
+      // breaks: true 时，marked 把换行前后连续的空格一起并入 br token（raw 形如 "  \n  "）后丢弃。
+      // 这里把空格原样输出，引用块启用空白保留样式后才能与编辑视图、代码块一样所见即所得；
+      // 普通段落仍是 white-space: normal，这些空格会被浏览器自动折叠，视觉不变。
+      // 反斜杠硬换行（raw 以 \ 开头）是语法标记，不保留。
+      const raw = token.raw ?? '';
+      const nl = raw.indexOf('\n');
+      if (nl < 0) return '<br>';
+      const before = raw.slice(0, nl);
+      const after = raw.slice(nl + 1);
+      const keepBefore = /^[ \t]+$/.test(before) ? before : '';
+      const keepAfter = /^[ \t]*$/.test(after) ? after : '';
+      return `${keepBefore}<br>${keepAfter}`;
+    },
   },
 });
 

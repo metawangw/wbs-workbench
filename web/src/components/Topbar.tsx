@@ -367,34 +367,19 @@ export default function Topbar({
     {
       key: 'toggle-overview-tab',
       icon: <SwapOutlined />,
-      label: (
-        <span className="menu-item-row">
-          <span>切换到{overviewTab === 'focus' ? '历史快讯' : '今日关注'}</span>
-          <kbd className="menu-kbd">r</kbd>
-        </span>
-      ),
+      label: `切换到${overviewTab === 'focus' ? '历史快讯' : '今日关注'}`,
     },
     {
       key: 'toggle-overview-kpis',
       icon: <DashboardOutlined />,
-      label: (
-        <span className="menu-item-row">
-          <span>{showOverviewKpis ? '隐藏总览指标卡' : '显示总览指标卡'}</span>
-          <kbd className="menu-kbd">f</kbd>
-        </span>
-      ),
+      label: showOverviewKpis ? '隐藏总览指标卡' : '显示总览指标卡',
     },
     ...(vaultEnabled
       ? ([
           {
             key: 'enter-vault',
             icon: <LockOutlined />,
-            label: (
-              <span className="menu-item-row">
-                <span>进入安全堡垒</span>
-                <kbd className="menu-kbd">v</kbd>
-              </span>
-            ),
+            label: '进入安全堡垒',
           },
         ] satisfies NonNullable<MenuProps['items']>)
       : []),
@@ -503,34 +488,19 @@ export default function Topbar({
     {
       key: 'show-overview',
       icon: <AppstoreOutlined />,
-      label: (
-        <span className="menu-item-row">
-          <span>返回项目总览</span>
-          <kbd className="menu-kbd">r</kbd>
-        </span>
-      ),
+      label: '返回项目总览',
     },
     {
       key: 'toggle-overview-kpis',
       icon: <DashboardOutlined />,
-      label: (
-        <span className="menu-item-row">
-          <span>{showOverviewKpis ? '隐藏总览指标卡' : '显示总览指标卡'}</span>
-          <kbd className="menu-kbd">f</kbd>
-        </span>
-      ),
+      label: showOverviewKpis ? '隐藏总览指标卡' : '显示总览指标卡',
     },
     ...(vaultEnabled
       ? ([
           {
             key: 'enter-vault',
             icon: <LockOutlined />,
-            label: (
-              <span className="menu-item-row">
-                <span>进入安全堡垒</span>
-                <kbd className="menu-kbd">v</kbd>
-              </span>
-            ),
+            label: '进入安全堡垒',
           },
         ] satisfies NonNullable<MenuProps['items']>)
       : []),
@@ -539,12 +509,7 @@ export default function Topbar({
       key: 'new-task',
       disabled: locked,
       icon: <PlusOutlined />,
-      label: (
-        <span className="menu-item-row">
-          <span>新建任务</span>
-          <kbd className="menu-kbd">n</kbd>
-        </span>
-      ),
+      label: '新建任务',
     },
     { key: 'new-section', icon: <FolderAddOutlined />, label: '新建分组', disabled: locked },
     { type: 'divider' },

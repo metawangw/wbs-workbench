@@ -13,7 +13,8 @@ export const vaultCmTheme = EditorView.theme({
     display: 'flex',
     flexDirection: 'column',
     backgroundColor: 'var(--surface)',
-    color: 'var(--text)',
+    // 正文色与阅读视图 .vault-doc.markdown-text 保持一致（#1f2329），不再用全局 --text（#101828）。
+    color: '#1f2329',
     fontSize: '14px',
   },
   '&.cm-focused': {
@@ -28,13 +29,17 @@ export const vaultCmTheme = EditorView.theme({
     lineHeight: '1.8',
   },
   '.cm-content': {
-    // 左侧 24px 留白：容纳标题行悬停时出现的折叠按钮，避免落入行号 gutter 下方被遮挡。
-    padding: '18px 44px 28px 24px',
+    // 横向留白必须放在 .cm-line：CodeMirror 计算选区矩形只读取行内 padding，
+    // 读不到 .cm-content 的横向 padding；放在 content 上会让整行选区向左多选 24px、向右多选 44px。
+    padding: '18px 0 28px 0',
     minHeight: '100%',
     caretColor: 'var(--text)',
   },
   '.cm-line': {
-    padding: '0',
+    // 统一左右留白，所有行文字起点一致，选区起点才与文字对齐（左边给悬停折叠按钮留位）。
+    // 字距与阅读视图 .vault-doc.markdown-text 的 letter-spacing: 0.01em 对齐。
+    padding: '0 44px 0 24px',
+    letterSpacing: '0.01em',
   },
   '.cm-gutters': {
     backgroundColor: 'transparent',
@@ -61,6 +66,10 @@ export const vaultCmTheme = EditorView.theme({
     {
       backgroundColor: 'rgba(37, 99, 235, 0.16)',
     },
+  // 选区层默认在内容之下（z-index: -1），会被代码块等不透明底色挡住；提到内容之上，半透明选区叠加在底色上仍能透出文字。
+  '.cm-selectionLayer': {
+    zIndex: '100 !important',
+  },
   '.cm-panels': {
     backgroundColor: 'var(--surface-soft)',
     color: 'var(--text)',

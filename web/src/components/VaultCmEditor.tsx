@@ -662,6 +662,12 @@ export const VaultCmEditor = forwardRef<
         toggleMode: () => {
           const view = viewRef.current;
           if (!view) return;
+          // 切换前记录视口顶部行：源码行（超长 base64 折行）与图片卡片高度相差极大，
+          // 切换后若沿用旧 scrollTop，会先看残留源码/空白，再跳到错误位置。
+          const anchorLine =
+            view.state.doc.lineAt(
+              view.lineBlockAtHeight(view.scrollDOM.scrollTop + 18).from,
+            ).number - 1;
           const next: EditorMode = modeRef.current === 'live' ? 'source' : 'live';
           modeRef.current = next;
           clearSelectedImage();
@@ -677,6 +683,19 @@ export const VaultCmEditor = forwardRef<
             }
           }
           view.dispatch({ effects });
+          // 本轮测量结束后立即按锚点行对齐，消除切换瞬间的旧高度脏帧；
+          // 图片卡片异步解码导致的后续高度变化由校准窗口继续收敛。
+          view.requestMeasure({
+            read: (live) => {
+              const lineNo = Math.max(1, Math.min(anchorLine + 1, live.state.doc.lines));
+              return Math.max(0, live.lineBlockAt(live.state.doc.line(lineNo).from).top - 18);
+            },
+            write: (top, live) => {
+              const max = Math.max(0, live.scrollDOM.scrollHeight - live.scrollDOM.clientHeight);
+              live.scrollDOM.scrollTop = Math.min(max, Math.max(0, top));
+            },
+          });
+          startViewRestoreStabilize(anchorLine);
           useStore.getState().setVaultImageFolded(next === 'live');
           view.focus();
           scheduleStyleSyncRef.current();

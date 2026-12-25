@@ -1,5 +1,5 @@
 import { syntaxTree } from '@codemirror/language';
-import { StateField, type EditorState, type Extension, type Range } from '@codemirror/state';
+import { StateField, type EditorState, type Extension, type Range, type Text } from '@codemirror/state';
 import {
   Decoration,
   EditorView,
@@ -25,7 +25,8 @@ interface PendingDeco {
 }
 
 export const IMAGE_RE = /!\[([^[\]\r\n]*)\]\(([^()\r\n]+)\)(?:\(([^()\r\n]*)\))?/g;
-const HIGHLIGHT_RE = /==([^\n]+?)==/g;
+// 与阅读视图 markdownHighlight.ts 的 HIGHLIGHT_RE 保持同一匹配规则：开闭标记内侧不能紧贴空白或 =，不跨行。
+const HIGHLIGHT_RE = /==(?=[^\s=])([^\n]*?[^\s=])==(?!==)/g;
 const MARK_TAG_RE = /<mark\b([^>]*)>([^\n]*?)<\/mark>/gi;
 const SPAN_TAG_RE = /<span\b([^>]*)>([^\n]*?)<\/span>/gi;
 
@@ -33,26 +34,6 @@ const SPAN_TAG_RE = /<span\b([^>]*)>([^\n]*?)<\/span>/gi;
 function selectionTouches(state: EditorState, from: number, to: number): boolean {
   for (const range of state.selection.ranges) {
     if (range.from <= to && range.to >= from) return true;
-  }
-  return false;
-}
-
-/**
- * 样式标签（== / mark / span）在 Live Preview 下始终隐藏源码并显示颜色；
- * 只有选区端点落进标签本身内部时才展开源码，方便修正异常标签。
- */
-function selectionTouchesStyleDelimiters(
-  state: EditorState,
-  openFrom: number,
-  openTo: number,
-  closeFrom: number,
-  closeTo: number,
-): boolean {
-  const inside = (pos: number) =>
-    (pos > openFrom && pos < openTo) || (pos > closeFrom && pos < closeTo);
-  for (const range of state.selection.ranges) {
-    if (range.from === range.to) continue;
-    if (inside(range.from) || inside(range.to)) return true;
   }
   return false;
 }
@@ -77,7 +58,40 @@ function extractTagColor(attrs: string): { color?: string; background?: string }
   return { color: color || undefined, background };
 }
 
-function buildDecorations(view: EditorView): DecorationSet {
+/** 图片卡片装饰缓存：按 doc 引用失效，避免每次选区/焦点变化都重扫全文档 base64。 */
+interface ImageDecoCache {
+  doc: Text | null;
+  decos: DecorationSet;
+}
+
+/** 全文档扫描图片语法，生成卡片替换装饰（编辑视图下图片始终以卡片呈现）。 */
+function buildImageCardDecorations(state: EditorState): DecorationSet {
+  const doc = state.doc;
+  const list: Array<Range<Decoration>> = [];
+  for (const match of doc.toString().matchAll(IMAGE_RE)) {
+    const mfrom = match.index ?? 0;
+    const mto = mfrom + match[0].length;
+    if (isInCode(state, mfrom)) continue;
+    const parsed = parseImageAlt(match[1] ?? '');
+    const rawAlias = (match[3] ?? '').trim();
+    const alias = rawAlias || parsed.alt || 'image';
+    list.push(
+      Decoration.replace({
+        widget: new ImageWidget(
+          match[2] ?? '',
+          parsed.alt || 'image',
+          alias,
+          parsed.width,
+          mfrom,
+          mto,
+        ),
+      }).range(mfrom, mto),
+    );
+  }
+  return list.length ? Decoration.set(list, true) : Decoration.none;
+}
+
+function buildDecorations(view: EditorView, imageCache: ImageDecoCache): DecorationSet {
   const state = view.state;
   const doc = state.doc;
   const pending: PendingDeco[] = [];
@@ -103,9 +117,32 @@ function buildDecorations(view: EditorView): DecorationSet {
     pending.push({ from: line.from, to: line.from, value: Decoration.line({ class: cls }) });
   };
 
+  /** 代码块卡片统一装饰：首行/末行各加标记，供 CSS 画圆角与上下边框；围栏标记行不进入卡片。 */
+  const addCodeCardLines = (firstLn: number, lastLn: number): void => {
+    if (lastLn < firstLn) return;
+    for (let ln = firstLn; ln <= lastLn; ln += 1) {
+      let cls = 'vlp-code-line';
+      if (ln === firstLn) cls += ' vlp-code-first';
+      if (ln === lastLn) cls += ' vlp-code-last';
+      addLine(doc.line(ln).from, cls);
+    }
+  };
+
   const sel = (from: number, to: number) => selectionTouches(state, from, to);
   const tree = syntaxTree(state);
   const visited = new Set<number>();
+
+  // 图片卡片必须全文档一次性替换，不能只装饰 visibleRanges：
+  // 源码视图里超长 base64 行折行占上万像素，若视口外的图片行留作源码，
+  // CodeMirror 的高度图就会按源码折行高度累计整篇文档，切回编辑视图后
+  // 往下翻时高度逐行收缩，滚到底部便露出一大段空白。
+  if (imageCache.doc !== doc) {
+    imageCache.doc = doc;
+    imageCache.decos = buildImageCardDecorations(state);
+  }
+  imageCache.decos.between(0, doc.length, (from, to, value) => {
+    addReplace(from, to, value);
+  });
 
   for (const visible of view.visibleRanges) {
     const from = doc.lineAt(visible.from).from;
@@ -154,16 +191,31 @@ function buildDecorations(view: EditorView): DecorationSet {
 
         // ---- 引用 ----
         if (name === 'Blockquote') {
-          const first = doc.lineAt(node.from);
-          const last = doc.lineAt(Math.max(node.from, node.to - 1));
-          for (let ln = first.number; ln <= last.number; ln += 1) {
-            addLine(doc.line(ln).from, 'vlp-quote');
+          // 嵌套引用由外层统一装饰，避免重复加类/误标首末行
+          if (n.parent?.name !== 'Blockquote') {
+            const first = doc.lineAt(node.from);
+            const last = doc.lineAt(Math.max(node.from, node.to - 1));
+            for (let ln = first.number; ln <= last.number; ln += 1) {
+              let cls = 'vlp-quote';
+              if (ln === first.number) cls += ' vlp-quote-first';
+              if (ln === last.number) cls += ' vlp-quote-last';
+              addLine(doc.line(ln).from, cls);
+            }
           }
           return;
         }
         if (name === 'QuoteMark') {
           const line = doc.lineAt(node.from);
-          if (!sel(line.from, line.to)) addReplace(node.from, node.to, Decoration.replace({}));
+          if (!sel(line.from, line.to)) {
+            // 连 `>` 后面那一个分隔空格一起隐藏：该空格属于引用语法（阅读视图解析时同样被吃掉），
+            // 隐藏后引用文字起点与阅读视图一致，内容里输入的空格才按原样显示（所见即所得）。
+            let end = node.to;
+            if (end < line.to) {
+              const next = doc.sliceString(end, end + 1);
+              if (next === ' ' || next === '\t') end += 1;
+            }
+            addReplace(node.from, end, Decoration.replace({}));
+          }
           return false;
         }
 
@@ -175,6 +227,11 @@ function buildDecorations(view: EditorView): DecorationSet {
         if (name === 'ListMark') {
           const symbol = doc.sliceString(node.from, node.to);
           const line = doc.lineAt(node.from);
+          // 任务清单在阅读视图里没有列表符号（li list-style: none），这里同样隐藏，只保留复选框。
+          if (n.parent?.getChild('Task')) {
+            addReplace(node.from, node.to, Decoration.replace({}));
+            return false;
+          }
           if (/^[-*+]$/.test(symbol) && !sel(line.from, line.to)) {
             addReplace(
               node.from,
@@ -249,6 +306,9 @@ function buildDecorations(view: EditorView): DecorationSet {
         // ---- 链接（图片由正则单独处理） ----
         if (name === 'Image') return false;
         if (name === 'Link') {
+          // Lezer 会把任意 [方括号] 解析成没有目标的 Link（只有 LinkMark），
+          // 阅读视图里它只是普通文本；只有带 URL 或引用标签的才是真链接。
+          if (!n.getChild('URL') && !n.getChild('LinkLabel')) return false;
           const active = sel(node.from, node.to);
           if (!active) {
             const marks = n.getChildren('LinkMark');
@@ -273,23 +333,33 @@ function buildDecorations(view: EditorView): DecorationSet {
           const active = sel(first.from, last.to);
           const info = n.getChild('CodeInfo');
           const lang = info ? doc.sliceString(info.from, info.to).trim().split(/\s+/)[0].toLowerCase() : '';
+          // 围栏行（``` 所在行）留在卡片外：未选中时围栏被替换成空行，正好充当卡片上下的留白；
+          // 选中时围栏以源码形式显示在卡片外，不与代码内容混在一个底色里。
+          // 未闭合的围栏没有结束行，最后一行是正文，不能排除。
+          const bodyFirst = first.number + 1;
+          const lastLineText = doc.sliceString(last.from, last.to).trimStart();
+          const hasClosingFence =
+            last.number > first.number && /^(`{3,}|~{3,})/.test(lastLineText);
+          const bodyLast = hasClosingFence ? last.number - 1 : last.number;
           if (lang === 'mermaid') {
-            if (active) {
-              for (let ln = first.number; ln <= last.number; ln += 1) {
-                addLine(doc.line(ln).from, 'vlp-code-line');
-              }
-            }
+            if (active) addCodeCardLines(bodyFirst, bodyLast);
             return false;
           }
-          for (let ln = first.number; ln <= last.number; ln += 1) {
-            addLine(doc.line(ln).from, 'vlp-code-line');
-          }
+          addCodeCardLines(bodyFirst, bodyLast);
           if (!active) {
             for (const mark of n.getChildren('CodeMark')) {
               addReplace(mark.from, mark.to, Decoration.replace({}));
             }
             if (info) addReplace(info.from, info.to, Decoration.replace({}));
           }
+          return false;
+        }
+
+        // ---- 缩进代码块（4 空格）：与围栏代码块共用同一套卡片外观 ----
+        if (name === 'CodeBlock') {
+          const first = doc.lineAt(node.from);
+          const last = doc.lineAt(Math.max(node.from, node.to - 1));
+          addCodeCardLines(first.number, last.number);
           return false;
         }
 
@@ -302,41 +372,14 @@ function buildDecorations(view: EditorView): DecorationSet {
       },
     });
 
-    // ---- 自定义语法：图片卡片、==高亮==、<mark> / <span style> ----
+    // ---- 自定义语法：==高亮==、<mark> / <span style>（图片卡片已在上方全文档处理） ----
+    // 与其他行内语法一致：光标/选区碰触节点（含单击产生的折叠光标）即展开源码，移出后恢复渲染。
     const slice = doc.sliceString(from, to);
-
-    for (const match of slice.matchAll(IMAGE_RE)) {
-      const mfrom = from + (match.index ?? 0);
-      const mto = mfrom + match[0].length;
-      // 编辑视图下图片始终以卡片呈现，即使选区落在图片区间内也不展开源码。
-      if (isInCode(state, mfrom)) continue;
-      const parsed = parseImageAlt(match[1] ?? '');
-      const rawAlias = (match[3] ?? '').trim();
-      const alias = rawAlias || parsed.alt || 'image';
-      addReplace(
-        mfrom,
-        mto,
-        Decoration.replace({
-          widget: new ImageWidget(
-            match[2] ?? '',
-            parsed.alt || 'image',
-            alias,
-            parsed.width,
-            mfrom,
-            mto,
-          ),
-        }),
-      );
-    }
 
     for (const match of slice.matchAll(HIGHLIGHT_RE)) {
       const mfrom = from + (match.index ?? 0);
       const mto = mfrom + match[0].length;
-      if (mto - mfrom < 6) continue;
-      if (
-        isInCode(state, mfrom) ||
-        selectionTouchesStyleDelimiters(state, mfrom, mfrom + 2, mto - 2, mto)
-      ) {
+      if (isInCode(state, mfrom) || selectionTouches(state, mfrom, mto)) {
         continue;
       }
       addMark(mfrom + 2, mto - 2, Decoration.mark({ class: 'vlp-hl' }));
@@ -350,15 +393,21 @@ function buildDecorations(view: EditorView): DecorationSet {
       const openEnd = mfrom + match[0].indexOf('>') + 1;
       const closeStart = mto - '</mark>'.length;
       if (openEnd >= closeStart) continue;
-      if (
-        isInCode(state, mfrom) ||
-        selectionTouchesStyleDelimiters(state, mfrom, openEnd, closeStart, mto)
-      ) {
+      if (isInCode(state, mfrom) || selectionTouches(state, mfrom, mto)) {
         continue;
       }
-      const { background } = extractTagColor(match[1] ?? '');
-      const style = `background-color: ${background ?? '#fef0c7'}; border-radius: 3px; padding: 0 2px;`;
-      addMark(openEnd, closeStart, Decoration.mark({ class: 'vlp-hl', attributes: { style } }));
+      const { color: tagColor, background } = extractTagColor(match[1] ?? '');
+      // 与阅读视图一致：默认黄底 + 深墨字（.vlp-hl），style 里的颜色覆盖默认值。
+      const styles = [`background-color: ${background ?? '#ffe58f'}`];
+      if (tagColor) styles.push(`color: ${tagColor}`);
+      addMark(
+        openEnd,
+        closeStart,
+        Decoration.mark({
+          class: 'vlp-hl',
+          attributes: { style: `${styles.join('; ')};` },
+        }),
+      );
       addReplace(mfrom, openEnd, Decoration.replace({}));
       addReplace(closeStart, mto, Decoration.replace({}));
     }
@@ -372,10 +421,7 @@ function buildDecorations(view: EditorView): DecorationSet {
       const openEnd = mfrom + match[0].indexOf('>') + 1;
       const closeStart = mto - '</span>'.length;
       if (openEnd >= closeStart) continue;
-      if (
-        isInCode(state, mfrom) ||
-        selectionTouchesStyleDelimiters(state, mfrom, openEnd, closeStart, mto)
-      ) {
+      if (isInCode(state, mfrom) || selectionTouches(state, mfrom, mto)) {
         continue;
       }
       const styles: string[] = [];
@@ -481,9 +527,10 @@ const inlinePreviewPlugin = ViewPlugin.fromClass(
 
   class {
     decorations: DecorationSet;
+    private imageCache: ImageDecoCache = { doc: null, decos: Decoration.none };
 
     constructor(view: EditorView) {
-      this.decorations = buildDecorations(view);
+      this.decorations = buildDecorations(view, this.imageCache);
     }
 
     update(update: ViewUpdate) {
@@ -493,7 +540,7 @@ const inlinePreviewPlugin = ViewPlugin.fromClass(
         update.selectionSet ||
         update.focusChanged
       ) {
-        this.decorations = buildDecorations(update.view);
+        this.decorations = buildDecorations(update.view, this.imageCache);
       }
     }
   },

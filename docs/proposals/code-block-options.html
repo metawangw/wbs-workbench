@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>代码块对比度 · 方案示例</title>
+    <style>
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        padding: 28px 32px 48px;
+        background: #f5f6f9;
+        color: #1f2329;
+        font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', 'Segoe UI',
+          'Helvetica Neue', Arial, sans-serif;
+        font-size: 14px;
+        line-height: 1.7;
+      }
+      .page { max-width: 1060px; margin: 0 auto; }
+      h1 { margin: 0 0 6px; font-size: 20px; font-weight: 650; letter-spacing: 0.2px; }
+      .lead { margin: 0 0 22px; color: #475467; font-size: 13px; }
+      .lead b { color: #1f2329; font-weight: 600; }
+      .grid { display: flex; flex-direction: column; gap: 18px; }
+      .card {
+        background: #fff;
+        border: 1px solid #e5e6eb;
+        border-radius: 10px;
+        overflow: hidden;
+        box-shadow: 0 1px 3px rgba(16, 24, 40, 0.04);
+      }
+      .card-head {
+        display: flex;
+        align-items: baseline;
+        gap: 10px;
+        padding: 12px 16px;
+        border-bottom: 1px solid #eef0f3;
+        background: #fafbfc;
+      }
+      .card-head .tag {
+        flex: none;
+        padding: 1px 8px;
+        border-radius: 99px;
+        background: #eef4ff;
+        color: #2563eb;
+        font-size: 12px;
+        font-weight: 600;
+      }
+      .card-head .tag.base { background: #f2f4f7; color: #667085; }
+      .card-head .tag.rec { background: #ecfdf3; color: #027a48; }
+      .card-head h2 { margin: 0; font-size: 15px; font-weight: 650; }
+      .card-head .sub { color: #667085; font-size: 12.5px; }
+      .shot { display: block; width: 100%; height: auto; border-bottom: 1px solid #eef0f3; }
+      .why { padding: 12px 16px 14px; }
+      .why ul { margin: 0; padding-left: 18px; }
+      .why li { margin: 4px 0; color: #344054; font-size: 13px; }
+      .why li b { color: #1f2329; font-weight: 600; }
+      .note {
+        margin-top: 20px;
+        padding: 12px 16px;
+        border: 1px solid #e5e6eb;
+        border-radius: 10px;
+        background: #fff;
+        color: #475467;
+        font-size: 13px;
+      }
+      .note b { color: #1f2329; font-weight: 600; }
+      code {
+        padding: 1px 5px;
+        border-radius: 4px;
+        background: #eef2f6;
+        color: #334155;
+        font-family: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+        font-size: 12.5px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="page">
+      <h1>代码块对比度 · 方案示例</h1>
+      <p class="lead">
+        四张图均为编辑器真实渲染（同一段“围栏代码块 + 缩进代码块”内容）。
+        现状代码块只有很浅的 <code>#f7f8fa</code> 底色，且<b>缩进代码块（4 空格）在编辑视图里完全没有底色和边框</b>，只靠等宽字体区分；
+        三种方案都会把两类代码块统一接入，并保留“文字与正文左对齐、选区不溢出”。
+      </p>
+
+      <div class="grid">
+        <div class="card">
+          <div class="card-head">
+            <span class="tag base">现状</span>
+            <h2>浅灰底 · 无边框</h2>
+            <span class="sub">围栏块勉强可辨，缩进块完全没有容器感</span>
+          </div>
+          <img class="shot" src="./baseline.png" alt="现状" />
+          <div class="why">
+            <ul>
+              <li><b>问题：</b>底与白底亮度接近（#f7f8fa vs #fff），扫读时很难一眼定位代码区域；缩进代码块连底色都没有。</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <span class="tag rec">方案 A · 推荐</span>
+            <h2>浅底 + 细描边卡片</h2>
+            <span class="sub">bg #f3f6fa · border 1px #d7e0ea · 圆角 8px</span>
+          </div>
+          <img class="shot" src="./option-a.png" alt="方案 A" />
+          <div class="why">
+            <ul>
+              <li><b>理由：</b>描边给出清晰边界，浅蓝灰底再补一层区域感，不用加深颜色就能明显区分；与表格、Mermaid、阅读视图代码块都使用「1px 边框 + 8px 圆角」的卡片语言一致。</li>
+              <li><b>取舍：</b>边界感最强，但每个块都有一圈线，连续多个代码块时页面线条会偏多；不过仍属于轻量描边，不抢正文。</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <span class="tag">方案 B</span>
+            <h2>浅底 + 左侧色条</h2>
+            <span class="sub">bg #f4f6fa · 左侧 3px 蓝色条 #7ea6ea · 右侧圆角</span>
+          </div>
+          <img class="shot" src="./option-b.png" alt="方案 B" />
+          <div class="why">
+            <ul>
+              <li><b>理由：</b>左边一条色条就能建立“这是一段代码/终端输出”的锚点，扫描最快；先与引用块的左侧条呼应，再用蓝色区分引用与代码；没有外框，页面最轻。</li>
+              <li><b>取舍：</b>右侧没有边界线，长行右端收束感弱一些；且引用块本身已有左侧灰条，两种左侧条并存时风格上会稍微“撞形”，主要靠颜色区分。</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <span class="tag">方案 C</span>
+            <h2>深色终端块</h2>
+            <span class="sub">bg #1f2a3a · 文字 #e6edf7 · 圆角 8px</span>
+          </div>
+          <img class="shot" src="./option-c.png" alt="方案 C" />
+          <div class="why">
+            <ul>
+              <li><b>理由：</b>对比度最高，一眼就能定位；终端命令、日志输出放进去氛围最贴切，视觉层次最强。</li>
+              <li><b>取舍：</b>整体是浅色 UI，深色块出现频率高时会显得“花”、割裂感强；还要额外适配深色底上的选区、光标、语法高亮与打印样式，维护成本最高。</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+
+      <div class="note">
+        <b>落地说明：</b>选定方案后我会统一处理：① 围栏与缩进代码块共用同一套块装饰；② 上下间距统一（围栏行与缩进块首尾行一致）；
+        ③ 阅读视图代码块同步到同一视觉；④ 选区、行内代码等既有样式不受影响。
+      </div>
+    </div>
+  </body>
+</html>

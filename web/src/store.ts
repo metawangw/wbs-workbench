@@ -53,6 +53,15 @@ import {
   type ListColumnKey,
   type ListColumns,
 } from './lib/columns';
+import {
+  DEFAULT_SHORTCUTS,
+  SHORTCUT_DEFS,
+  loadShortcuts,
+  normalizeShortcutKey,
+  saveShortcuts,
+  type ShortcutId,
+  type ShortcutMap,
+} from './lib/shortcuts';
 
 export type ViewMode = 'board' | 'list' | 'gantt' | 'detail';
 
@@ -135,6 +144,8 @@ interface AppState {
   sectionModalOpen: boolean;
   /** Obsidian-style settings dialog. */
   settingsOpen: boolean;
+  /** 全局快捷键（本地持久化，可自定义）。 */
+  shortcuts: ShortcutMap;
   appearance: AppearanceSettings;
   brand: BrandSettings;
   /** User-defined project statuses (name + colour + order). */
@@ -257,6 +268,10 @@ interface AppState {
   /** 拖动列宽；persist=false 用于拖动过程中的高频更新。 */
   openSettings: () => void;
   closeSettings: () => void;
+  /** 设置单个快捷键；冲突或非法键返回 false。 */
+  setShortcut: (id: ShortcutId, key: string) => boolean;
+  resetShortcut: (id: ShortcutId) => void;
+  resetShortcuts: () => void;
   setAppearance: (patch: Partial<AppearanceSettings>) => void;
   setBrand: (patch: Partial<BrandSettings>) => void;
   setStatuses: (statuses: ProjectStatusDef[]) => void;
@@ -570,6 +585,7 @@ export const useStore = create<AppState>((set, get) => ({
   projectEditOpen: false,
   sectionModalOpen: false,
   settingsOpen: false,
+  shortcuts: loadShortcuts(),
   appearance: loadAppearance(),
   brand: loadBrand(),
   statuses: loadStatuses(),
@@ -1398,6 +1414,43 @@ export const useStore = create<AppState>((set, get) => ({
   openSettings: () => set({ settingsOpen: true }),
   closeSettings: () => set({ settingsOpen: false }),
 
+  setShortcut: (id, key) => {
+    const target = SHORTCUT_DEFS.find((def) => def.id === id);
+    if (!target || target.readOnly) return false;
+    const normalized = normalizeShortcutKey(key);
+    if (!normalized) return false;
+    const current = get().shortcuts;
+    if (
+      SHORTCUT_DEFS.some((def) => def.id !== id && current[def.id] === normalized)
+    ) {
+      return false;
+    }
+    const next = { ...current, [id]: normalized };
+    set({ shortcuts: next });
+    saveShortcuts(next);
+    return true;
+  },
+  resetShortcut: (id) => {
+    const target = SHORTCUT_DEFS.find((def) => def.id === id);
+    if (!target || target.readOnly) return;
+    const current = get().shortcuts;
+    const next = { ...DEFAULT_SHORTCUTS };
+    for (const def of SHORTCUT_DEFS) {
+      if (def.id === id) continue;
+      const key = current[def.id];
+      if (key && key !== DEFAULT_SHORTCUTS[id] && !Object.values(next).includes(key)) {
+        next[def.id] = key;
+      }
+    }
+    set({ shortcuts: next });
+    saveShortcuts(next);
+  },
+  resetShortcuts: () => {
+    const next = { ...DEFAULT_SHORTCUTS };
+    set({ shortcuts: next });
+    saveShortcuts(next);
+  },
+
   setAppearance: (patch) => {
     const next = { ...get().appearance, ...patch };
     set({ appearance: next });
@@ -1618,15 +1671,19 @@ export const useStore = create<AppState>((set, get) => ({
   toggleFocus: async (projectId, taskId, focused) => {
     if (lockedProjectById(get(), projectId)) throw new Error('项目已归档或终止，仅可修改项目信息');
     const next = !focused;
-    await api.patchTask(projectId, taskId, { fields: { focus: next ? '1' : '' } });
+    // 关注状态变化时重置着重标记：取消关注立即清零，重新关注也不会沿用旧蝴蝶结
+    // （包含历史上移除时未清理 highlight 的遗留数据）。
+    await api.patchTask(projectId, taskId, {
+      fields: next ? { focus: '1', highlight: '' } : { focus: '', highlight: '' },
+    });
     await Promise.all([
       get().refreshProjects(),
       get().activeId === projectId ? get().refreshActive(true) : Promise.resolve(),
     ]);
-    // 后台服务若还跑着旧版本，PATCH 会把 focus 字段静默丢弃：这里回读一次，
+    // 后台服务若还跑着旧版本，PATCH 会把 focus / highlight 字段静默丢弃：这里回读一次，
     // 把「点了没反应」变成一条明确提示，而不是什么都不发生。
     const task = findTask(get().project?.roots ?? [], taskId);
-    if (task && isFocused(task.fields) !== next) {
+    if (task && (isFocused(task.fields) !== next || task.fields.highlight)) {
       throw new Error('标记未能保存：后台服务可能是旧版本，请重启后台服务后再试');
     }
   },

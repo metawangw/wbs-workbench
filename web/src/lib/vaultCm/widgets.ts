@@ -338,8 +338,20 @@ export class ImageWidget extends WidgetType {
     const img = document.createElement('img');
     img.src = this.dataUrl;
     img.alt = this.alt || this.alias;
-    img.loading = 'lazy';
+    // 图片是内存中的 data: URL，懒加载只会推迟解码、让卡片高度从 0 突变，
+    // 使 CodeMirror 高度图与真实内容脱节（滚到底部出现空白）。
     img.draggable = false;
+    img.addEventListener(
+      'load',
+      () => {
+        try {
+          view.requestMeasure();
+        } catch {
+          /* 编辑器可能已销毁 */
+        }
+      },
+      { once: true },
+    );
     // 仅缩小不放大：宽度小于原图宽度时按目标宽度等比缩小，否则保持原尺寸展示。
     if (this.width) {
       const applyWidth = () => {
@@ -498,6 +510,21 @@ function isDelimiterRow(cells: string[]): boolean {
   return cells.length > 0 && cells.every((cell) => /^:?-{1,}:?$/.test(cell.replace(/\s+/g, '')));
 }
 
+type TableAlign = 'left' | 'center' | 'right';
+
+/** 解析 GFM 分隔行（:--- / :---: / ---:）的列对齐方式，与阅读视图 marked 输出的一致。 */
+function parseTableAligns(cells: string[]): Array<TableAlign | null> {
+  return cells.map((cell) => {
+    const compact = cell.replace(/\s+/g, '');
+    if (!/^:?-+:?$/.test(compact)) return null;
+    const left = compact.startsWith(':');
+    const right = compact.endsWith(':');
+    if (left && right) return 'center';
+    if (right) return 'right';
+    return 'left';
+  });
+}
+
 /** 表格单元格行内 Markdown 渲染，与阅读视图保持同一套解析与清洗规则。 */
 const cellMarkdown = new Marked({
   gfm: true,
@@ -532,18 +559,25 @@ export class TableWidget extends WidgetType {
     const rows = lines.map(splitTableRow);
     const hasHeader = rows.length >= 2 && isDelimiterRow(rows[1]);
     const header = hasHeader ? rows[0] : null;
+    const aligns = hasHeader ? parseTableAligns(rows[1]) : [];
     const bodyRows = hasHeader ? rows.slice(2) : rows;
+    // 列对齐：只有居中/右对齐需要写内联样式，左对齐沿用 CSS 默认值。
+    const applyAlign = (cell: HTMLTableCellElement, col: number) => {
+      const align = aligns[col];
+      if (align === 'center' || align === 'right') cell.style.textAlign = align;
+    };
 
     const table = document.createElement('table');
     table.className = 'vlp-table';
     if (header) {
       const thead = document.createElement('thead');
       const tr = document.createElement('tr');
-      for (const cell of header) {
+      header.forEach((cell, col) => {
         const th = document.createElement('th');
+        applyAlign(th, col);
         th.innerHTML = renderTableCell(cell);
         tr.appendChild(th);
-      }
+      });
       thead.appendChild(tr);
       table.appendChild(thead);
     }
@@ -551,11 +585,12 @@ export class TableWidget extends WidgetType {
     for (const row of bodyRows) {
       const tr = document.createElement('tr');
       const cells = header ? row.slice(0, header.length) : row;
-      for (const cell of cells) {
+      cells.forEach((cell, col) => {
         const td = document.createElement('td');
+        applyAlign(td, col);
         td.innerHTML = renderTableCell(cell);
         tr.appendChild(td);
-      }
+      });
       tbody.appendChild(tr);
     }
     table.appendChild(tbody);
@@ -621,13 +656,16 @@ export class MermaidWidget extends WidgetType {
         canvas.innerHTML = svg;
         wrap.appendChild(canvas);
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         loading.remove();
         loading.className = 'vlp-mermaid-error';
         const pre = document.createElement('pre');
         pre.textContent = target.code;
-        loading.textContent = 'Mermaid 渲染失败，显示源码：';
-        wrap.appendChild(pre);
+        // 失败提示与阅读视图一致：容器转浅灰底、左对齐，先给原因再给源码。
+        const reason = error instanceof Error ? error.message.split('\n')[0] : '语法有误';
+        loading.textContent = `流程图渲染失败：${reason}`;
+        wrap.classList.add('is-error');
+        wrap.append(loading, pre);
       });
 
     wrap.addEventListener('mousedown', (event) => {
