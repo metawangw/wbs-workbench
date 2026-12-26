@@ -25,6 +25,14 @@
   --shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.04);
   --shadow-md: 0 16px 40px rgba(16, 24, 40, 0.08);
   --font-mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+  /* 安全堡垒编辑器代码块语法着色（方案 A · Lezer 原生解析）：浅色卡片 #eef2f6 为底 */
+  --vlp-code-comment: #5d6b7e;
+  --vlp-code-keyword: #1d4ed8;
+  --vlp-code-command: #0e7490;
+  --vlp-code-string: #0b7a3e;
+  --vlp-code-variable: #b45309;
+  --vlp-code-number: #b0246b;
+  --vlp-code-operator: #556273;
 }
 
 * {
@@ -3550,7 +3558,17 @@ body.ov-col-resizing {
   background: transparent;
   color: var(--text);
   font-size: calc(11.5px + var(--fs-bump));
+  /* 默认开启代码块自动换行（与编辑视图代码行一致）：过长的代码行在卡片内折行，不再横向溢出。 */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+/* 关闭「代码块自动换行」后：代码保持单行，由 pre 的 overflow-x 横向滚动查看。 */
+body.code-nowrap .markdown-text pre code {
   white-space: pre;
+  overflow-wrap: normal;
+  word-break: normal;
 }
 
 .markdown-text ul,
@@ -8500,6 +8518,42 @@ textarea.vault-recovery-key {
   font-size: 13px;
 }
 
+/* 阅读视图代码块着色：与编辑视图共用 --vlp-code-* 配色（vaultCodeRender.ts 生成 vlt-* 类）。 */
+.vault-doc.markdown-text pre code .vlt-comment {
+  color: var(--vlp-code-comment);
+  font-style: italic;
+}
+
+.vault-doc.markdown-text pre code .vlt-keyword {
+  color: var(--vlp-code-keyword);
+  font-weight: 600;
+}
+
+.vault-doc.markdown-text pre code .vlt-atom {
+  color: inherit;
+  font-weight: 400;
+}
+
+.vault-doc.markdown-text pre code .vlt-string {
+  color: var(--vlp-code-string);
+}
+
+.vault-doc.markdown-text pre code .vlt-variable {
+  color: var(--vlp-code-variable);
+}
+
+.vault-doc.markdown-text pre code .vlt-command {
+  color: var(--vlp-code-command);
+}
+
+.vault-doc.markdown-text pre code .vlt-number {
+  color: var(--vlp-code-number);
+}
+
+.vault-doc.markdown-text pre code .vlt-operator {
+  color: var(--vlp-code-operator);
+}
+
 .vault-doc.markdown-text blockquote {
   margin: 12px 0;
   padding: 8px 14px;
@@ -10161,6 +10215,13 @@ textarea.vault-recovery-key {
   line-height: 1.6;
   color: #000;
   z-index: 0;
+}
+
+/* 关闭「代码块自动换行」后：编辑视图的代码行同样保持单行，由 .cm-scroller 横向滚动（其余行仍自动换行）。 */
+body.code-nowrap .vault-cm-host .cm-line.vlp-code-line {
+  white-space: pre;
+  overflow-wrap: normal;
+  word-break: normal;
 }
 
 /* 代码块卡片（方案 A）：底色 #eef2f6（与行内代码一致）+ 1px #d7e0ea 描边 + 8px 圆角，与阅读视图代码块同一套外观。

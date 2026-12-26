@@ -58,9 +58,10 @@ function extractTagColor(attrs: string): { color?: string; background?: string }
   return { color: color || undefined, background };
 }
 
-/** 图片卡片装饰缓存：按 doc 引用失效，避免每次选区/焦点变化都重扫全文档 base64。 */
+/** 图片卡片装饰缓存：按 doc 与语法树引用失效，避免每次选区/焦点变化都重扫全文档 base64。 */
 interface ImageDecoCache {
   doc: Text | null;
+  tree: unknown;
   decos: DecorationSet;
 }
 
@@ -136,8 +137,10 @@ function buildDecorations(view: EditorView, imageCache: ImageDecoCache): Decorat
   // 源码视图里超长 base64 行折行占上万像素，若视口外的图片行留作源码，
   // CodeMirror 的高度图就会按源码折行高度累计整篇文档，切回编辑视图后
   // 往下翻时高度逐行收缩，滚到底部便露出一大段空白。
-  if (imageCache.doc !== doc) {
+  // 语法树后台解析完成后也要失效重建：图片是否位于代码块内依赖完整语法树。
+  if (imageCache.doc !== doc || imageCache.tree !== tree) {
     imageCache.doc = doc;
+    imageCache.tree = tree;
     imageCache.decos = buildImageCardDecorations(state);
   }
   imageCache.decos.between(0, doc.length, (from, to, value) => {
@@ -451,7 +454,14 @@ const blockDecorationField = StateField.define<DecorationSet>({
     return buildBlockDecorations(state);
   },
   update(value, tr) {
-    if (tr.docChanged || tr.selection) return buildBlockDecorations(tr.state);
+    // 后台解析完成会以 Language.setState 效果提交事务；语法树更新后表格/Mermaid/分割线需重建。
+    if (
+      tr.docChanged ||
+      tr.selection ||
+      (tr.effects.length > 0 && syntaxTree(tr.state) !== syntaxTree(tr.startState))
+    ) {
+      return buildBlockDecorations(tr.state);
+    }
     return value;
   },
   provide: (field) => EditorView.decorations.from(field),
@@ -527,7 +537,7 @@ const inlinePreviewPlugin = ViewPlugin.fromClass(
 
   class {
     decorations: DecorationSet;
-    private imageCache: ImageDecoCache = { doc: null, decos: Decoration.none };
+    private imageCache: ImageDecoCache = { doc: null, tree: null, decos: Decoration.none };
 
     constructor(view: EditorView) {
       this.decorations = buildDecorations(view, this.imageCache);
@@ -538,7 +548,10 @@ const inlinePreviewPlugin = ViewPlugin.fromClass(
         update.docChanged ||
         update.viewportChanged ||
         update.selectionSet ||
-        update.focusChanged
+        update.focusChanged ||
+        // 大文档从深层位置进入编辑时，首次构建可能早于语法树解析到该区域；
+        // 后台解析完成后语法树变化，需要重建装饰，否则围栏与行内样式会保持源码态。
+        syntaxTree(update.state) !== syntaxTree(update.startState)
       ) {
         this.decorations = buildDecorations(update.view, this.imageCache);
       }

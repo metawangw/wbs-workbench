@@ -8,7 +8,7 @@ import {
   undoDepth,
 } from '@codemirror/commands';
 import { markdown, markdownKeymap, markdownLanguage } from '@codemirror/lang-markdown';
-import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
+import { HighlightStyle, syntaxHighlighting, syntaxTree } from '@codemirror/language';
 import { openSearchPanel, search, searchKeymap } from '@codemirror/search';
 import { Compartment, EditorState, Prec, type Extension } from '@codemirror/state';
 import {
@@ -21,6 +21,7 @@ import {
 } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
 import { livePreviewExtension } from './livePreview';
+import { vaultCodeHighlight, vaultCodeLanguage } from './codeHighlight';
 import { enterInFoldedHeading, headingFoldingExtension, imageSourceFoldingExtension } from './folding';
 import { vaultCmTheme } from './theme';
 import { blockWidgetLineNumbers } from './widgets';
@@ -36,6 +37,7 @@ const sharedHighlight = [
   { tag: tags.monospace, fontFamily: 'var(--font-mono)' },
   { tag: tags.quote, color: 'var(--text-3)' },
   { tag: tags.processingInstruction, color: 'var(--text-4)' },
+  ...vaultCodeHighlight,
 ];
 
 /** 源码视图保留 Markdown 链接蓝色。 */
@@ -59,6 +61,43 @@ export const sourceModeExt: Extension = [
   imageSourceFoldingExtension(),
 ];
 
+/** 水平空白（不含换行）：退格/删除命中这些字符时严格只删这 1 个字符。 */
+const HORIZONTAL_SPACE_RE = /^[ \t\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000]$/;
+
+/**
+ * 删除光标旁的空白字符时保证“只删 1 个字符”。
+ * CodeMirror 默认的 deleteCharBackward/Forward 按字素簇（grapheme cluster）删除：
+ * 若空白前/后的字符被 Unicode 连接控制符（如 U+200D）或组合记号并入同一簇，
+ * 一次退格会把前一个可见字符（例如「电 」里的「电」）连同空白一起删掉。
+ * 这里对空白字符直接按单个 UTF-16 单元删除，不参与簇合并。
+ * 行首缩进（按缩进单位删）和块标记后的分隔空格（整级删引用/列表/标题标记）仍交给默认命令处理。
+ */
+const deleteSpaceOneChar = (forward: boolean) => (view: EditorView): boolean => {
+  const { state } = view;
+  const range = state.selection.main;
+  if (!range.empty || state.readOnly) return false;
+  const pos = range.from;
+  const from = forward ? pos : pos - 1;
+  const to = forward ? pos + 1 : pos;
+  if (from < 0 || to > state.doc.length) return false;
+  if (!HORIZONTAL_SPACE_RE.test(state.sliceDoc(from, to))) return false;
+  if (!forward) {
+    const line = state.doc.lineAt(pos);
+    // 光标前只有缩进：留给默认命令按缩进单位删除
+    if (!/\S/.test(state.sliceDoc(line.from, from))) return false;
+    // 紧跟块标记（`> `、`- `、`1. `、`## `、`[ ] `）的分隔空格：留给 markdownKeymap 整级删除标记
+    const prevNode = syntaxTree(state).resolveInner(from - 1, 1);
+    if (/Mark$/.test(prevNode.name) || prevNode.name === 'TaskMarker') return false;
+  }
+  view.dispatch({
+    changes: { from, to, insert: '' },
+    selection: { anchor: forward ? pos : pos - 1 },
+    userEvent: forward ? 'delete.forward' : 'delete.backward',
+    scrollIntoView: true,
+  });
+  return true;
+};
+
 /**
  * 基础扩展：行号、历史、Markdown（GFM：表格 / 任务清单 / 删除线）、换行、搜索与快捷键。
  * onSave 由组件注入（Ctrl+S 保存草稿）。
@@ -74,7 +113,7 @@ export function buildVaultBaseExtensions(options: {
     dropCursor(),
     history(),
     EditorView.lineWrapping,
-    markdown({ base: markdownLanguage }),
+    markdown({ base: markdownLanguage, codeLanguages: (info) => vaultCodeLanguage(info) }),
     search({ top: true }),
     EditorState.phrases.of({
       Find: '查找',
@@ -100,7 +139,11 @@ export function buildVaultBaseExtensions(options: {
     // 必须用 Prec.highest：markdown() 内置的 markdownKeymap 以 Prec.high 绑定了 Enter
     //（insertNewlineContinueMarkup），普通 keymap 优先级会被它抢先，导致这里收不到回车。
     Prec.highest(
-      keymap.of([{ key: 'Enter', run: enterInFoldedHeading, shift: enterInFoldedHeading }]),
+      keymap.of([
+        { key: 'Enter', run: enterInFoldedHeading, shift: enterInFoldedHeading },
+        { key: 'Backspace', run: deleteSpaceOneChar(false) },
+        { key: 'Delete', run: deleteSpaceOneChar(true) },
+      ]),
     ),
     vaultCmTheme,
     keymap.of([

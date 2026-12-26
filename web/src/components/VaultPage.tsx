@@ -4099,6 +4099,7 @@ export default function VaultPage() {
                 <MarkdownText
                   className="vault-doc"
                   text={stripVaultImageAliases(noteContent) || '（空）'}
+                  highlightCode
                 />
               </div>
             </div>

@@ -29,7 +29,6 @@ import {
 import './styles.css';
 import './gantt.css';
 import './viz.css';
-import './dark.css';
 
 dayjs.locale('zh-cn');
 
@@ -37,18 +36,9 @@ function tint(hex: string, alpha: string): string {
   return /^#[0-9a-fA-F]{6}$/.test(hex) ? `${hex}${alpha}` : hex;
 }
 
-function lighten(hex: string, ratio: number): string {
-  if (!/^#[0-9a-fA-F]{6}$/.test(hex)) return hex;
-  const channels = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
-  return `#${channels
-    .map((value) => Math.round(value + (255 - value) * ratio).toString(16).padStart(2, '0'))
-    .join('')}`;
-}
-
 function applyDocumentStyles(): void {
   const { appearance, brand } = useStore.getState();
   const root = document.documentElement;
-  root.setAttribute('data-theme', appearance.pageStyle);
   root.style.setProperty('--fs-bump', `${fontSizeBump(appearance.fontSize)}px`);
   // Brand mark colours are exposed as variables so the sidebar and favicon stay
   // in sync. P0/P1/P2 colours remain the fixed defaults in styles.css.
@@ -62,13 +52,12 @@ function applyDocumentStyles(): void {
   root.style.setProperty('--created-color', createdColor);
   root.style.setProperty('--created-color-weak', tint(createdColor, '14'));
   root.style.setProperty('--created-color-border', tint(createdColor, '40'));
-  // Priority colours are user-configurable; dark mode gets a lighter text tone.
-  const dark = appearance.pageStyle === 'dark';
+  // 仅提供亮色主题：所有自定义色统一按亮色底计算淡色与描边。
   // 版本类型任务：「版本」标记的文字与底色同样跟着设置走。
   const versionColor = appearance.versionColor || DEFAULT_VERSION_COLOR;
   root.style.setProperty('--version-color', versionColor);
-  root.style.setProperty('--version-color-weak', tint(versionColor, dark ? '29' : '14'));
-  root.style.setProperty('--version-color-border', tint(versionColor, dark ? '4d' : '40'));
+  root.style.setProperty('--version-color-weak', tint(versionColor, '14'));
+  root.style.setProperty('--version-color-border', tint(versionColor, '40'));
   // 今日关注着重标记的提示色：票根胶带与卡片描边跟随它，卡片不加淡晕。
   const highlightColor = appearance.highlightColor || DEFAULT_HIGHLIGHT_COLOR;
   root.style.setProperty('--focus-highlight-color', highlightColor);
@@ -88,8 +77,8 @@ function applyDocumentStyles(): void {
   for (const [key, value, fallback] of priorities) {
     const color = /^#[0-9a-fA-F]{6}$/.test(value) ? value : fallback;
     root.style.setProperty(`--${key}`, color);
-    root.style.setProperty(`--${key}-weak`, tint(color, dark ? '29' : '14'));
-    root.style.setProperty(`--${key}-text`, dark ? lighten(color, 0.45) : color);
+    root.style.setProperty(`--${key}-weak`, tint(color, '14'));
+    root.style.setProperty(`--${key}-text`, color);
   }
   // Importance tones (高 / 中 / 低) follow the same pattern.
   const importances: Array<[string, string, string]> = [
@@ -100,10 +89,12 @@ function applyDocumentStyles(): void {
   for (const [key, value, fallback] of importances) {
     const color = /^#[0-9a-fA-F]{6}$/.test(value) ? value : fallback;
     root.style.setProperty(`--${key}`, color);
-    root.style.setProperty(`--${key}-weak`, tint(color, dark ? '29' : '14'));
-    root.style.setProperty(`--${key}-text`, dark ? lighten(color, 0.45) : color);
+    root.style.setProperty(`--${key}-weak`, tint(color, '14'));
+    root.style.setProperty(`--${key}-text`, color);
   }
   document.body.classList.toggle('compact-ui', appearance.compact);
+  // 代码块自动换行开关：关闭时在 body 上挂 code-nowrap，阅读视图 pre code 与编辑视图代码行都不再折行。
+  document.body.classList.toggle('code-nowrap', appearance.codeBlockWrap === false);
 
   const favicon = buildFavicon(brand.icon, brand.iconColor, brand.iconRadius);
   let link = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
@@ -125,9 +116,8 @@ function Root() {
   }, [appearance, brand]);
 
   const theme = useMemo<ThemeConfig>(() => {
-    const dark = appearance.pageStyle === 'dark';
     return {
-      algorithm: dark ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm,
+      algorithm: antdTheme.defaultAlgorithm,
       token: {
         colorPrimary: BRAND_ACCENT,
         colorInfo: BRAND_ACCENT,
@@ -143,12 +133,12 @@ function Root() {
       },
       components: {
         Button: { primaryShadow: 'none' },
-        Segmented: { itemSelectedBg: dark ? '#313a4a' : '#ffffff' },
-        Table: { headerBg: dark ? '#242b38' : '#fafbfc', headerColor: dark ? '#98a2b3' : '#667085', cellPaddingBlockSM: 6 },
+        Segmented: { itemSelectedBg: '#ffffff' },
+        Table: { headerBg: '#fafbfc', headerColor: '#667085', cellPaddingBlockSM: 6 },
         Modal: { borderRadiusLG: 12 },
       },
     };
-  }, [appearance.pageStyle, appearance.fontSize]);
+  }, [appearance.fontSize]);
 
   return (
     <ConfigProvider locale={zhCN} theme={theme}>

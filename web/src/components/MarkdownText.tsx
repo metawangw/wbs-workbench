@@ -4,6 +4,8 @@ import DOMPurify from 'dompurify';
 import { hoistTableEmbeds } from '../lib/embed';
 import { imageHtml } from '../lib/markdownImage';
 import { highlightExtension } from '../lib/markdownHighlight';
+import { normalizeMarkdownListBreaks } from '../lib/markdownListBreaks';
+import { highlightHtmlCodeBlocks } from '../lib/vaultCodeRender';
 
 const markdown = new Marked({
   gfm: true,
@@ -109,6 +111,7 @@ export default function MarkdownText({
   resolveImage,
   resolveTask,
   onTaskClick,
+  highlightCode = false,
 }: {
   text: string;
   className?: string;
@@ -118,10 +121,12 @@ export default function MarkdownText({
   resolveTask?: EmbedResolver;
   /** 点了任务引用卡片：带着 `data-task-id` 回调出去。 */
   onTaskClick?: (taskId: string) => void;
+  /** 是否给围栏代码块按声明的语言着色（安全堡垒阅读视图启用）。 */
+  highlightCode?: boolean;
 }) {
   const html = useMemo(() => {
     const { text: prepared, embeds } = applyEmbeds(
-      hoistTableEmbeds(text),
+      normalizeMarkdownListBreaks(hoistTableEmbeds(text)),
       resolveTask,
       resolveImage,
     );
@@ -132,13 +137,17 @@ export default function MarkdownText({
       rendered = rendered.replace(TOKEN_RE, (_, index: string) => embeds[Number(index)] ?? '');
     }
 
+    if (highlightCode) {
+      rendered = highlightHtmlCodeBlocks(rendered);
+    }
+
     return DOMPurify.sanitize(rendered, {
       USE_PROFILES: { html: true },
       // Keep the explicit width attribute from `![[name|100]]` and the
       // max-width style from `![alt|100](url)`.
       ADD_ATTR: ['width', 'style'],
     });
-  }, [text, resolveImage, resolveTask]);
+  }, [text, resolveImage, resolveTask, highlightCode]);
 
   if (!onTaskClick) {
     return (

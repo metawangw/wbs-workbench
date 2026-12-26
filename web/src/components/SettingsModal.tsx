@@ -80,7 +80,6 @@ import {
   type HighlightShape,
   type ListProgressAlign,
   type ListProgressDetail,
-  type PageStyle,
   type PrivacyMode,
   type ProjectStatusDef,
   type SidebarPosition,
@@ -110,7 +109,7 @@ const SECTIONS: Array<{
   {
     key: 'appearance',
     label: '外观',
-    keywords: '主题 颜色 字号 紧凑 优先级 标记 提示 着重 高亮 票根 暗色 最新进展 靠左 靠右 今日关注 贴纸 宽度 侧边栏 左侧 右侧 停靠 位置 线条 线型 粗细 实线 虚线 点线 无线条 描边 图形 形状 款式 领结 蝴蝶结 中国结 回纹 方胜 如意',
+    keywords: '外观 界面 颜色 字号 紧凑 优先级 标记 提示 着重 高亮 票根 最新进展 靠左 靠右 今日关注 贴纸 宽度 侧边栏 左侧 右侧 停靠 位置 线条 线型 粗细 实线 虚线 点线 无线条 描边 图形 形状 款式 领结 蝴蝶结 中国结 回纹 方胜 如意 文档 代码块 换行 自动换行 markdown 代码 折行 横向滚动',
     icon: <BgColorsOutlined />,
   },
   {
@@ -983,18 +982,7 @@ export default function SettingsModal() {
 
           {section === 'appearance' ? (
             <div className="settings-pane ob-pane">
-              <SectionCard title="主题">
-                <SettingRow title="页面风格" desc="亮色或暗色，切换整个界面的明暗">
-                  <Select<PageStyle>
-                    value={appearance.pageStyle}
-                    onChange={(value) => setAppearance({ pageStyle: value })}
-                    options={[
-                      { value: 'light', label: '亮色' },
-                      { value: 'dark', label: '暗色' },
-                    ]}
-                    style={{ width: 130 }}
-                  />
-                </SettingRow>
+              <SectionCard title="界面">
                 <SettingRow title="字号" desc="界面文字的整体大小">
                   <Select<FontSize>
                     value={appearance.fontSize}
@@ -1038,6 +1026,18 @@ export default function SettingsModal() {
                   <Switch
                     checked={appearance.showOverviewKpis !== false}
                     onChange={(showOverviewKpis) => setAppearance({ showOverviewKpis })}
+                  />
+                </SettingRow>
+              </SectionCard>
+
+              <SectionCard title="文档">
+                <SettingRow
+                  title="代码块自动换行"
+                  desc="开启后代码块中过长的代码行自动折行；关闭后保持单行，可横向滚动查看"
+                >
+                  <Switch
+                    checked={appearance.codeBlockWrap !== false}
+                    onChange={(codeBlockWrap) => setAppearance({ codeBlockWrap })}
                   />
                 </SettingRow>
               </SectionCard>

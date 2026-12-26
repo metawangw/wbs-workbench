@@ -8,7 +8,6 @@
  */
 
 export type FontSize = 'small' | 'normal' | 'large';
-export type PageStyle = 'light' | 'dark';
 /** 列表模式下「最新进展」的展示档位：只有标签 / 标签+日期 / 完整内容。 */
 export type ListProgressDetail = 'label' | 'date' | 'full';
 /** 列表模式下「最新进展」的位置：靠单元格右侧 / 紧跟任务描述。 */
@@ -40,7 +39,6 @@ export const FOCUS_CARD_WIDTH_MAX = 300;
 export const DEFAULT_FOCUS_CARD_WIDTH = 272;
 
 export interface AppearanceSettings {
-  pageStyle: PageStyle;
   fontSize: FontSize;
   compact: boolean;
   /** Highlight colour for title-type task rows. */
@@ -87,6 +85,8 @@ export interface AppearanceSettings {
   privacyTimerEnabled: boolean;
   /** 无操作多少分钟后自动脱敏。 */
   privacyIdleMinutes: number;
+  /** 代码块中的长行是否自动换行；关闭后保持单行，可横向滚动查看。 */
+  codeBlockWrap: boolean;
 }
 
 export interface BrandSettings {
@@ -317,7 +317,6 @@ export const DEFAULT_PROJECT_STATUSES: ProjectStatusDef[] = [
 ];
 
 export const DEFAULT_APPEARANCE: AppearanceSettings = {
-  pageStyle: 'light',
   fontSize: 'normal',
   compact: false,
   titleColor: DEFAULT_TITLE_COLOR,
@@ -344,6 +343,7 @@ export const DEFAULT_APPEARANCE: AppearanceSettings = {
   privacyMode: DEFAULT_PRIVACY_MODE,
   privacyTimerEnabled: false,
   privacyIdleMinutes: DEFAULT_PRIVACY_IDLE_MINUTES,
+  codeBlockWrap: true,
 };
 
 export const DEFAULT_BRAND: BrandSettings = {
@@ -392,7 +392,6 @@ function migrateLegacyColor(value: string, legacy: string, next: string): string
 /** Coerce an unknown value into a valid AppearanceSettings object. */
 export function normalizeAppearance(value: unknown): AppearanceSettings {
   const raw = value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
-  const pageStyle = raw.pageStyle === 'dark' ? 'dark' : 'light';
   const fontSize: FontSize =
     raw.fontSize === 'small' || raw.fontSize === 'large' ? raw.fontSize : 'normal';
   const color = (value: unknown, fallback: string): string =>
@@ -408,7 +407,6 @@ export function normalizeAppearance(value: unknown): AppearanceSettings {
     ? Math.max(FOCUS_CARD_WIDTH_MIN, Math.min(FOCUS_CARD_WIDTH_MAX, Math.round(widthNum)))
     : DEFAULT_FOCUS_CARD_WIDTH;
   return {
-    pageStyle,
     fontSize,
     compact: raw.compact === true,
     titleColor: color(raw.titleColor, DEFAULT_TITLE_COLOR),
@@ -474,6 +472,8 @@ export function normalizeAppearance(value: unknown): AppearanceSettings {
     )
       ? Number(raw.privacyIdleMinutes)
       : DEFAULT_PRIVACY_IDLE_MINUTES,
+    // 旧配置没有此键：默认开启代码块自动换行。
+    codeBlockWrap: raw.codeBlockWrap !== false,
   };
 }
 
