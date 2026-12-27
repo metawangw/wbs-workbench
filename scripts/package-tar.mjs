@@ -26,6 +26,11 @@ const INCLUDES = [
   'web',
 ];
 
+// 打包时排除项：32 位（x86）node.exe 运行时不再随包分发。
+const EXCLUDES = [
+  'runtime/x86',
+];
+
 const missing = INCLUDES.filter((item) => !existsSync(path.join(ROOT, item)));
 if (missing.length > 0) {
   console.error('缺少打包项：' + missing.join(', '));
@@ -50,7 +55,7 @@ const output = path.join(ROOT, `wbs-workbench-portable-${stamp}.tar.gz`);
 const outputName = path.basename(output);
 const result = spawnSync(
   tar,
-  ['-czhf', outputName, ...INCLUDES],
+  ['-czhf', outputName, ...EXCLUDES.map((item) => `--exclude=${item}`), ...INCLUDES],
   {
     cwd: ROOT,
     encoding: 'utf8',
