@@ -105,6 +105,7 @@ const deleteSpaceOneChar = (forward: boolean) => (view: EditorView): boolean => 
 export function buildVaultBaseExtensions(options: {
   onSave: () => void;
   onSearch: () => boolean;
+  placeholder?: string;
 }): Extension[] {
   return [
     lineNumbers(),
@@ -132,7 +133,7 @@ export function buildVaultBaseExtensions(options: {
       'go to line': '跳转到行',
       go: '跳转',
     }),
-    placeholder('在这里写 Markdown 内容，保存时会加密写入 .md 文件'),
+    placeholder(options.placeholder ?? '在这里写 Markdown 内容，保存时会加密写入 .md 文件'),
     livePreviewCompartment.of(livePreviewExt),
     headingFoldingExtension(),
     // 折叠标题行内按回车先展开，避免折叠区间被映射到新空行后与标题错位。

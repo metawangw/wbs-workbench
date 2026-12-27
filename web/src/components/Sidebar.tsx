@@ -6,6 +6,7 @@ import {
   DeleteOutlined,
   DownOutlined,
   EditOutlined,
+  FileMarkdownOutlined,
   FolderAddOutlined,
   LockOutlined,
   NodeCollapseOutlined,
@@ -99,6 +100,7 @@ export default function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const openNewProject = useStore((state) => state.openNewProject);
   const openNewFolder = useStore((state) => state.openNewFolder);
   const openSettings = useStore((state) => state.openSettings);
+  const openMarkdownPage = useStore((state) => state.openMarkdownPage);
   const reorderProjects = useStore((state) => state.reorderProjects);
   const moveProjectToFolder = useStore((state) => state.moveProjectToFolder);
   const reorderFolders = useStore((state) => state.reorderFolders);
@@ -778,6 +780,21 @@ export default function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         onToggleSection={() => toggleSection('vault')}
         onExpandSection={() => expandSection('vault')}
       />
+
+      <button
+        type="button"
+        className={`overview-link md-side-link${page === 'markdown' ? ' is-active' : ''}`}
+        aria-current={page === 'markdown' ? 'page' : undefined}
+        onClick={() => {
+          onNavigate?.();
+          openMarkdownPage();
+        }}
+      >
+        <span className="overview-link-label">
+          <FileMarkdownOutlined />
+          Markdown
+        </span>
+      </button>
 
       <div className="side-foot-row">
         <button

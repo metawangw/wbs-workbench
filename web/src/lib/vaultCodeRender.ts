@@ -109,9 +109,9 @@ function escapeHtml(value: string): string {
 }
 
 /** 用 Lezer 解析一段代码并生成带 `vlt-*` 类的 HTML。 */
-function highlightCode(code: string, language: Language): string {
+function highlightCode(code: string, language: Language, budgetMs = 120): string {
   const state = EditorState.create({ doc: code, extensions: [language] });
-  const tree = ensureSyntaxTree(state, code.length, 120) ?? syntaxTree(state);
+  const tree = ensureSyntaxTree(state, code.length, budgetMs) ?? syntaxTree(state);
   let out = '';
   let pos = 0;
   highlightTree(tree, renderHighlighter, (from, to, classes) => {
@@ -121,6 +121,20 @@ function highlightCode(code: string, language: Language): string {
   });
   out += escapeHtml(code.slice(pos));
   return out;
+}
+
+/**
+ * 给单段代码着色（供阅读视图增量/空闲时替换 DOM 内代码块使用）。
+ * 未接入的语言返回 null，调用方保持原始文本即可。
+ */
+export function highlightCodeSnippet(
+  code: string,
+  lang: string,
+  budgetMs = 120,
+): string | null {
+  const language = vaultCodeLanguage(lang.trim().toLowerCase());
+  if (!language) return null;
+  return highlightCode(code, language, budgetMs);
 }
 
 /** 给 HTML 中所有已接入语言的围栏代码块着色；无法识别或未接入的语言原样返回。 */

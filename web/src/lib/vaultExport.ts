@@ -4,6 +4,7 @@ import { renderMermaidSvg } from './vaultMermaid';
 import { stripVaultImageAliases } from './vaultImages';
 import { imageHtml, parseImageAlt } from './markdownImage';
 import { highlightExtension } from './markdownHighlight';
+import { highlightHtmlCodeBlocks } from './vaultCodeRender';
 
 const vaultMarkdown = new Marked({
   gfm: true,
@@ -137,6 +138,13 @@ body{margin:0;padding:32px 20px;background:#f5f6f8;color:#344054;
 .md pre{margin:10px 0 14px;padding:12px 14px;border:1px solid #e4e7ec;border-radius:8px;
   background:#f9fafb;overflow-x:auto;line-height:1.6}
 .md pre code{padding:0;background:transparent;font-size:12.5px;white-space:pre}
+.md pre code .vlt-comment{color:#5d6b7e;font-style:italic}
+.md pre code .vlt-keyword{color:#1d4ed8;font-weight:600}
+.md pre code .vlt-string{color:#0b7a3e}
+.md pre code .vlt-variable{color:#b45309}
+.md pre code .vlt-command{color:#0e7490}
+.md pre code .vlt-number{color:#b0246b}
+.md pre code .vlt-operator{color:#556273}
 .md ul,.md ol{margin:6px 0 12px;padding-left:24px}
 .md li{margin:3px 0}
 .md li>ul,.md li>ol{margin:2px 0}
@@ -171,10 +179,13 @@ export async function buildVaultNoteHtml(
   title: string,
   content: string,
   brandTitle?: string,
+  options: { sourceLabel?: string } = {},
 ): Promise<{ html: string; name: string }> {
   const safeTitle = title.trim() || '安全堡垒资料';
   const safeBrand = (brandTitle ?? '').trim() || 'WBS 工作台';
-  const body = await renderMarkdownWithDiagrams(content);
+  const sourceLabel = options.sourceLabel?.trim() || '安全堡垒';
+  // 阅读视图同一套围栏语言着色：导出 HTML / PDF / 打印也保持代码块高亮。
+  const body = highlightHtmlCodeBlocks(await renderMarkdownWithDiagrams(content));
   const html = `<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -186,7 +197,7 @@ export async function buildVaultNoteHtml(
 <body>
 <article class="note">
   <h1 class="note-title">${esc(safeTitle)}</h1>
-  <p class="note-meta">导出自 ${esc(safeBrand)} · 安全堡垒 · ${esc(
+  <p class="note-meta">导出自 ${esc(safeBrand)} · ${esc(sourceLabel)} · ${esc(
     new Date().toLocaleString('zh-CN', { hour12: false }),
   )}</p>
   <div class="md">${body}</div>

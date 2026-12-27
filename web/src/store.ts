@@ -13,6 +13,27 @@ import {
 } from '@wbs/shared';
 import { api, setVaultToken, type VaultNoteSummary } from './api';
 import {
+  createMarkdownTabId,
+  downloadMarkdownFile,
+  encodeMarkdownBlob,
+  pickMarkdownSaveTarget,
+  pickMarkdownSources,
+  readMarkdownFile,
+  readMarkdownHandle,
+  writeMarkdownHandle,
+  type MarkdownEncoding,
+  type MarkdownEol,
+  type MarkdownFileHandle,
+  type MarkdownOpenedFile,
+  type MarkdownSource,
+} from './lib/markdownFiles';
+import {
+  flushMarkdownSessionSave,
+  loadMarkdownSession,
+  scheduleMarkdownSessionSave,
+  type StoredMarkdownTab,
+} from './lib/markdownSession';
+import {
   DEFAULT_APPEARANCE,
   DEFAULT_BRAND,
   cacheSettings,
@@ -70,9 +91,35 @@ export interface DetailPageInput {
   id?: string;
   title: string;
 }
-export type PageMode = 'overview' | 'project' | 'vault';
+export type PageMode = 'overview' | 'project' | 'vault' | 'markdown';
 /** 项目总览的两种内容：今日关注 / 历史快讯（互斥单选，顶栏与总览页共用）。 */
 export type OverviewTab = 'focus' | 'projects';
+
+/** 外部 Markdown 视图中的一个页签（本机文件，不写入安全堡垒）。 */
+export interface MarkdownTab {
+  id: string;
+  /** 完整文件名（含扩展名），页签展示时去掉扩展名。 */
+  fileName: string;
+  /** 当前编辑内容（统一为 LF 换行）。 */
+  content: string;
+  /** 最近一次打开 / 保存时的内容基线，用于判断未保存状态。 */
+  savedContent: string;
+  editing: boolean;
+  /** 编辑态是否处于源码视图（false = 实时预览编辑视图）。 */
+  source: boolean;
+  encoding: MarkdownEncoding;
+  eol: MarkdownEol;
+  lastModified?: number;
+  size?: number;
+  /** File System Access API 文件句柄（可写回原文件）。 */
+  handle?: MarkdownFileHandle;
+}
+
+export interface MarkdownOpenSummary {
+  added: number;
+  activated: number;
+  skipped: Array<{ name: string; reason: string }>;
+}
 
 const OVERVIEW_TAB_KEY = 'wbs.overviewTab';
 
@@ -191,6 +238,20 @@ interface AppState {
   /** 顶栏撤销/恢复按钮的递增信号。 */
   vaultUndoTick: number;
   vaultRedoTick: number;
+  /** 外部 Markdown 文档视图：打开的页签、当前页签与会话恢复状态。 */
+  markdownTabs: MarkdownTab[];
+  markdownActiveId: string | null;
+  markdownHydrated: boolean;
+  markdownSaving: boolean;
+  markdownCanUndo: boolean;
+  markdownCanRedo: boolean;
+  markdownUndoTick: number;
+  markdownRedoTick: number;
+  /** 关闭未保存页签时的确认目标（由确认弹窗消费）。 */
+  markdownCloseRequestId: string | null;
+  /** 外部 Markdown 文档正文是否限制行宽（同安全堡垒「限制行宽」）。 */
+  markdownLimitLineWidth: boolean;
+  setMarkdownLimitLineWidth: (limit: boolean) => void;
   /** 侧边栏区块展开请求（r/v 快捷键触发，Sidebar 应用后互斥折叠另一块）。 */
   sidebarReveal: { section: 'projects' | 'vault'; tick: number } | null;
 
@@ -320,6 +381,33 @@ interface AppState {
   revealSidebarSection: (section: 'projects' | 'vault') => void;
   cancelVaultEdit: () => void;
   saveVaultNote: () => Promise<void>;
+  /** 进入外部 Markdown 文档视图（同安全堡垒一级入口）。 */
+  openMarkdownPage: () => void;
+  hydrateMarkdownSession: () => Promise<void>;
+  /** 调起本机文件选择并打开 Markdown 文档；取消返回 null。 */
+  openMarkdownPicker: () => Promise<MarkdownOpenSummary | null>;
+  /** 打开拖入 / input 选择的 Markdown 文件。 */
+  importMarkdownFiles: (files: File[]) => Promise<MarkdownOpenSummary>;
+  closeMarkdownTab: (id: string) => void;
+  /** 关闭页签：有未保存修改时先进入确认弹窗。 */
+  requestMarkdownCloseTab: (id: string) => void;
+  cancelMarkdownCloseRequest: () => void;
+  setMarkdownActive: (id: string) => void;
+  reorderMarkdownTabs: (
+    sourceId: string,
+    targetId: string,
+    position: 'before' | 'after',
+  ) => void;
+  setMarkdownTabContent: (id: string, content: string) => void;
+  beginMarkdownEdit: (id: string) => void;
+  cancelMarkdownEdit: (id: string) => void;
+  toggleMarkdownSource: (id: string) => void;
+  /** 保存当前页签到原文件（无句柄或另存为时走文件选择 / 下载）；取消返回 false。 */
+  saveMarkdownTab: (id: string, options?: { asNew?: boolean }) => Promise<boolean>;
+  requestMarkdownUndo: () => void;
+  requestMarkdownRedo: () => void;
+  setMarkdownHistoryFlags: (canUndo: boolean, canRedo: boolean) => void;
+  flushMarkdownSession: () => void;
   openProjectDetail: (id?: string) => void;
   closeProjectDetail: () => void;
   setDataDir: (dataDir: string) => Promise<void>;
@@ -391,6 +479,16 @@ function lockedProjectById(state: AppState, projectId: string): boolean {
 let booted = false;
 let projectSeq = 0;
 let vaultNoteSeq = 0;
+let markdownHydratePromise: Promise<void> | null = null;
+const MARKDOWN_LINE_WIDTH_KEY = 'wbs.markdown.limitLineWidth';
+
+function readMarkdownLimitLineWidth(): boolean {
+  try {
+    return window.localStorage.getItem(MARKDOWN_LINE_WIDTH_KEY) !== '0';
+  } catch {
+    return true;
+  }
+}
 
 const VAULT_NOTE_RESET = {
   vaultEditing: false,
@@ -505,6 +603,7 @@ function syncPageUrl(projectId: string | null, page: PageMode): void {
       url.searchParams.delete('task');
       if (page === 'overview') url.searchParams.set('page', 'overview');
       else if (page === 'vault') url.searchParams.set('page', 'vault');
+      else if (page === 'markdown') url.searchParams.set('page', 'markdown');
       else url.searchParams.delete('page');
     }
     window.history.replaceState(null, '', url);
@@ -549,6 +648,150 @@ function writeLastVaultNoteId(id: string | null): void {
   } catch {
     /* localStorage 不可用时仅保留内存记录 */
   }
+}
+
+function storedMarkdownTab(tab: MarkdownTab): StoredMarkdownTab {
+  return {
+    id: tab.id,
+    fileName: tab.fileName,
+    content: tab.content,
+    savedContent: tab.savedContent,
+    source: tab.source,
+    encoding: tab.encoding,
+    eol: tab.eol,
+    lastModified: tab.lastModified,
+    size: tab.size,
+  };
+}
+
+/** 把会话写入本地持久化（正文防抖，结构变化立即保存；文件句柄另存）。 */
+function persistMarkdownState(
+  tabs: MarkdownTab[],
+  activeId: string | null,
+  immediate = false,
+): void {
+  const handles: Record<string, MarkdownFileHandle> = {};
+  for (const tab of tabs) {
+    if (tab.handle) handles[tab.id] = tab.handle;
+  }
+  scheduleMarkdownSessionSave(
+    {
+      tabs: tabs.map(storedMarkdownTab),
+      activeId,
+      handles,
+    },
+    immediate,
+  );
+}
+
+async function readMarkdownSources(sources: MarkdownSource[]): Promise<{
+  opened: MarkdownOpenedFile[];
+  skipped: Array<{ name: string; reason: string }>;
+}> {
+  const opened: MarkdownOpenedFile[] = [];
+  const skipped: Array<{ name: string; reason: string }> = [];
+  // 多选文件并行读取（保留选择顺序），避免大文件逐个排队等待。
+  const results = await Promise.all(
+    sources.map(async (source) => {
+      try {
+        const file =
+          source.kind === 'handle'
+            ? await readMarkdownHandle(source.handle)
+            : await readMarkdownFile(source.file);
+        return { ok: true as const, file };
+      } catch (error) {
+        return {
+          ok: false as const,
+          name: source.fileName || '未命名文件',
+          reason: error instanceof Error ? error.message : '无法读取文件',
+        };
+      }
+    }),
+  );
+  for (const result of results) {
+    if (result.ok) opened.push(result.file);
+    else skipped.push({ name: result.name, reason: result.reason });
+  }
+  return { opened, skipped };
+}
+
+async function sameMarkdownFile(
+  tab: MarkdownTab,
+  opened: MarkdownOpenedFile,
+): Promise<boolean> {
+  if (tab.handle && opened.handle) {
+    if (tab.handle === opened.handle) return true;
+    if (tab.handle.isSameEntry) {
+      try {
+        if (await tab.handle.isSameEntry(opened.handle)) return true;
+      } catch {
+        /* 句柄比较失败时退回文件名 + 时间戳比较 */
+      }
+    }
+  }
+  if (tab.fileName !== opened.fileName) return false;
+  if (tab.lastModified !== undefined && opened.lastModified !== undefined) {
+    return tab.lastModified === opened.lastModified && tab.size === opened.size;
+  }
+  return true;
+}
+
+async function applyOpenedMarkdown(
+  currentTabs: MarkdownTab[],
+  opened: MarkdownOpenedFile[],
+): Promise<{ tabs: MarkdownTab[]; activeId: string | null; added: number; activated: number }> {
+  const tabs = [...currentTabs];
+  let activeId: string | null = null;
+  let added = 0;
+  let activated = 0;
+
+  for (const file of opened) {
+    let existingIndex = -1;
+    for (let index = 0; index < tabs.length; index += 1) {
+      if (await sameMarkdownFile(tabs[index], file)) {
+        existingIndex = index;
+        break;
+      }
+    }
+    if (existingIndex >= 0) {
+      const existing = tabs[existingIndex];
+      activated += 1;
+      activeId = existing.id;
+      // 没改过且不在编辑态：刷新为磁盘最新内容；有草稿时保留草稿只切换页签。
+      if (!existing.editing && existing.content === existing.savedContent) {
+        tabs[existingIndex] = {
+          ...existing,
+          fileName: file.fileName,
+          content: file.content,
+          savedContent: file.content,
+          encoding: file.format.encoding,
+          eol: file.format.eol,
+          lastModified: file.lastModified,
+          size: file.size,
+          handle: file.handle ?? existing.handle,
+        };
+      }
+      continue;
+    }
+    const tab: MarkdownTab = {
+      id: createMarkdownTabId(),
+      fileName: file.fileName,
+      content: file.content,
+      savedContent: file.content,
+      editing: false,
+      source: false,
+      encoding: file.format.encoding,
+      eol: file.format.eol,
+      lastModified: file.lastModified,
+      size: file.size,
+      handle: file.handle,
+    };
+    tabs.push(tab);
+    added += 1;
+    activeId = tab.id;
+  }
+
+  return { tabs, activeId, added, activated };
 }
 
 export const useStore = create<AppState>((set, get) => ({
@@ -609,6 +852,24 @@ export const useStore = create<AppState>((set, get) => ({
   vaultReplaceTick: 0,
   vaultUndoTick: 0,
   vaultRedoTick: 0,
+  markdownTabs: [],
+  markdownActiveId: null,
+  markdownHydrated: false,
+  markdownSaving: false,
+  markdownCanUndo: false,
+  markdownCanRedo: false,
+  markdownUndoTick: 0,
+  markdownRedoTick: 0,
+  markdownCloseRequestId: null,
+  markdownLimitLineWidth: readMarkdownLimitLineWidth(),
+  setMarkdownLimitLineWidth: (limit) => {
+    try {
+      window.localStorage.setItem(MARKDOWN_LINE_WIDTH_KEY, limit ? '1' : '0');
+    } catch {
+      /* 本地存储不可用时仅当前会话生效 */
+    }
+    set({ markdownLimitLineWidth: limit });
+  },
   sidebarReveal: null,
   overviewTab: loadOverviewTab(),
   ...VAULT_NOTE_RESET,
@@ -649,6 +910,7 @@ export const useStore = create<AppState>((set, get) => ({
       }
 
       void get().loadVaultState();
+      void get().hydrateMarkdownSession();
 
       const params = new URLSearchParams(window.location.search);
       const requestedProject = params.get('project');
@@ -656,7 +918,15 @@ export const useStore = create<AppState>((set, get) => ({
       const projectExists =
         requestedProject && projects.some((project) => project.id === requestedProject);
 
-      if (requestedPage === 'vault') {
+      if (requestedPage === 'markdown') {
+        projectSeq++;
+        set({
+          page: 'markdown',
+          activeId: null,
+          project: null,
+          loadingProject: false,
+        });
+      } else if (requestedPage === 'vault') {
         projectSeq++;
         set({
           page: 'vault',
@@ -875,6 +1145,329 @@ export const useStore = create<AppState>((set, get) => ({
       error: null,
     });
     void get().loadVaultState();
+  },
+
+  openMarkdownPage: () => {
+    projectSeq++;
+    syncPageUrl(null, 'markdown');
+    set({
+      page: 'markdown',
+      activeId: null,
+      project: null,
+      loadingProject: false,
+      drawerTaskId: null,
+      projectEditOpen: false,
+      sectionModalOpen: false,
+      createDraft: { open: false, parentId: null },
+      error: null,
+    });
+    void get().hydrateMarkdownSession();
+  },
+
+  hydrateMarkdownSession: async () => {
+    if (get().markdownHydrated) return;
+    if (markdownHydratePromise) return markdownHydratePromise;
+    markdownHydratePromise = (async () => {
+      const session = await loadMarkdownSession();
+      if (session) {
+        const tabs: MarkdownTab[] = session.tabs.map((tab) => ({
+          id: tab.id,
+          fileName: tab.fileName,
+                content: tab.content,
+          savedContent: tab.savedContent,
+          editing: false,
+          source: false,
+          encoding: tab.encoding ?? 'utf-8',
+          eol: tab.eol ?? 'lf',
+          lastModified: tab.lastModified,
+          size: tab.size,
+          handle: tab.handle,
+        }));
+        const activeId =
+          session.activeId && tabs.some((tab) => tab.id === session.activeId)
+            ? session.activeId
+            : (tabs[0]?.id ?? null);
+        set({
+          markdownTabs: tabs,
+          markdownActiveId: activeId,
+          markdownHydrated: true,
+          markdownCanUndo: false,
+          markdownCanRedo: false,
+        });
+      } else {
+        set({ markdownHydrated: true });
+      }
+    })()
+      .catch(() => {
+        set({ markdownHydrated: true });
+      })
+      .finally(() => {
+        markdownHydratePromise = null;
+      });
+    return markdownHydratePromise;
+  },
+
+  openMarkdownPicker: async () => {
+    let sources: MarkdownSource[] | null = null;
+    try {
+      sources = await pickMarkdownSources();
+    } catch (error) {
+      return {
+        added: 0,
+        activated: 0,
+        skipped: [
+          {
+            name: '',
+            reason: error instanceof Error ? error.message : '打开文件选择器失败',
+          },
+        ],
+      };
+    }
+    if (!sources || !sources.length) return null;
+    const { opened, skipped } = await readMarkdownSources(sources);
+    const summary: MarkdownOpenSummary = { added: 0, activated: 0, skipped };
+    if (opened.length) {
+      const applied = await applyOpenedMarkdown(get().markdownTabs, opened);
+      summary.added = applied.added;
+      summary.activated = applied.activated;
+      if (applied.added || applied.activated) {
+        set({
+          markdownTabs: applied.tabs,
+          markdownActiveId: applied.activeId ?? get().markdownActiveId,
+          markdownCloseRequestId: null,
+        });
+        persistMarkdownState(get().markdownTabs, get().markdownActiveId, true);
+      }
+    }
+    return summary;
+  },
+
+  importMarkdownFiles: async (files) => {
+    if (!files.length) return { added: 0, activated: 0, skipped: [] };
+    const sources: MarkdownSource[] = files.map((file) => ({
+      kind: 'file' as const,
+      file,
+      fileName: file.name,
+    }));
+    const { opened, skipped } = await readMarkdownSources(sources);
+    const summary: MarkdownOpenSummary = { added: 0, activated: 0, skipped };
+    if (opened.length) {
+      const applied = await applyOpenedMarkdown(get().markdownTabs, opened);
+      summary.added = applied.added;
+      summary.activated = applied.activated;
+      if (applied.added || applied.activated) {
+        set({
+          markdownTabs: applied.tabs,
+          markdownActiveId: applied.activeId ?? get().markdownActiveId,
+          markdownCloseRequestId: null,
+        });
+        persistMarkdownState(get().markdownTabs, get().markdownActiveId, true);
+      }
+    }
+    return summary;
+  },
+
+  closeMarkdownTab: (id) => {
+    const state = get();
+    const index = state.markdownTabs.findIndex((tab) => tab.id === id);
+    if (index < 0) return;
+    const tabs = state.markdownTabs.filter((tab) => tab.id !== id);
+    let activeId = state.markdownActiveId;
+    if (activeId === id) {
+      activeId = tabs[Math.min(index, tabs.length - 1)]?.id ?? null;
+    }
+    set({
+      markdownTabs: tabs,
+      markdownActiveId: activeId,
+      markdownCloseRequestId:
+        state.markdownCloseRequestId === id ? null : state.markdownCloseRequestId,
+      ...(activeId === null ? { markdownCanUndo: false, markdownCanRedo: false } : {}),
+    });
+    persistMarkdownState(tabs, activeId, true);
+  },
+
+  requestMarkdownCloseTab: (id) => {
+    const tab = get().markdownTabs.find((item) => item.id === id);
+    if (!tab) return;
+    if (tab.content !== tab.savedContent) {
+      set({ markdownCloseRequestId: id });
+      return;
+    }
+    get().closeMarkdownTab(id);
+  },
+
+  cancelMarkdownCloseRequest: () => set({ markdownCloseRequestId: null }),
+
+  setMarkdownActive: (id) => {
+    const state = get();
+    if (state.markdownActiveId === id) return;
+    if (!state.markdownTabs.some((tab) => tab.id === id)) return;
+    set({
+      markdownActiveId: id,
+      markdownCloseRequestId: null,
+      markdownCanUndo: false,
+      markdownCanRedo: false,
+    });
+    persistMarkdownState(state.markdownTabs, id, true);
+  },
+
+  reorderMarkdownTabs: (sourceId, targetId, position) => {
+    const state = get();
+    if (sourceId === targetId) return;
+    const tabs = [...state.markdownTabs];
+    const from = tabs.findIndex((tab) => tab.id === sourceId);
+    if (from < 0) return;
+    if (!tabs.some((tab) => tab.id === targetId)) return;
+    const [moved] = tabs.splice(from, 1);
+    const targetIndex = tabs.findIndex((tab) => tab.id === targetId);
+    if (targetIndex < 0) return;
+    tabs.splice(position === 'before' ? targetIndex : targetIndex + 1, 0, moved);
+    set({ markdownTabs: tabs });
+    persistMarkdownState(tabs, state.markdownActiveId, true);
+  },
+
+  setMarkdownTabContent: (id, content) => {
+    const state = get();
+    let changed = false;
+    const tabs = state.markdownTabs.map((tab) => {
+      if (tab.id !== id || tab.content === content) return tab;
+      changed = true;
+      return { ...tab, content };
+    });
+    if (!changed) return;
+    set({ markdownTabs: tabs });
+    persistMarkdownState(tabs, state.markdownActiveId, false);
+  },
+
+  beginMarkdownEdit: (id) => {
+    const state = get();
+    if (!state.markdownTabs.some((tab) => tab.id === id)) return;
+    const tabs = state.markdownTabs.map((tab) =>
+      tab.id === id ? { ...tab, editing: true, source: false } : tab,
+    );
+    set({
+      markdownTabs: tabs,
+      markdownActiveId: id,
+      markdownCloseRequestId: null,
+      markdownCanUndo: false,
+      markdownCanRedo: false,
+    });
+    persistMarkdownState(tabs, id, true);
+  },
+
+  cancelMarkdownEdit: (id) => {
+    const state = get();
+    const tabs = state.markdownTabs.map((tab) =>
+      tab.id === id
+        ? { ...tab, editing: false, source: false, content: tab.savedContent }
+        : tab,
+    );
+    set({
+      markdownTabs: tabs,
+      markdownCanUndo: false,
+      markdownCanRedo: false,
+    });
+    persistMarkdownState(tabs, state.markdownActiveId, true);
+  },
+
+  toggleMarkdownSource: (id) => {
+    const state = get();
+    let changed = false;
+    const tabs = state.markdownTabs.map((tab) => {
+      if (tab.id !== id) return tab;
+      changed = true;
+      return { ...tab, source: !tab.source };
+    });
+    if (!changed) return;
+    set({ markdownTabs: tabs });
+    persistMarkdownState(tabs, state.markdownActiveId, true);
+  },
+
+  saveMarkdownTab: async (id, options = {}) => {
+    const state = get();
+    const tab = state.markdownTabs.find((item) => item.id === id);
+    if (!tab || state.markdownSaving) return false;
+    const asNew = options.asNew === true;
+    const content = tab.content;
+    if (!asNew && content === tab.savedContent) return true;
+    set({ markdownSaving: true });
+    try {
+      const format = { encoding: tab.encoding, eol: tab.eol };
+      let targetHandle: MarkdownFileHandle | undefined;
+      let fileName = tab.fileName;
+
+      if (asNew || !tab.handle) {
+        const target = await pickMarkdownSaveTarget(tab.fileName);
+        if (!target) return false;
+        if (target.kind === 'download') {
+          downloadMarkdownFile(target.fileName, content, format);
+          const blob = encodeMarkdownBlob(content, format);
+          const current = get();
+          const tabs = current.markdownTabs.map((item) =>
+            item.id === id
+              ? {
+                  ...item,
+                  fileName: target.fileName,
+                  savedContent: content,
+                  editing: false,
+                  source: false,
+                  lastModified: Date.now(),
+                  size: blob.size,
+                }
+              : item,
+          );
+          set({ markdownTabs: tabs });
+          persistMarkdownState(tabs, get().markdownActiveId, true);
+          return true;
+        }
+        targetHandle = target.handle;
+        fileName = target.handle.name || fileName;
+      } else {
+        targetHandle = tab.handle;
+      }
+
+      const written = await writeMarkdownHandle(targetHandle!, content, format);
+      const current = get();
+      const tabs = current.markdownTabs.map((item) =>
+        item.id === id
+          ? {
+              ...item,
+              handle: targetHandle,
+              fileName,
+              savedContent: content,
+              editing: false,
+              source: false,
+              lastModified: written.lastModified,
+              size: written.size,
+            }
+          : item,
+      );
+      set({ markdownTabs: tabs });
+      persistMarkdownState(tabs, get().markdownActiveId, true);
+      return true;
+    } finally {
+      set({ markdownSaving: false });
+    }
+  },
+
+  requestMarkdownUndo: () => {
+    set((state) => ({ markdownUndoTick: state.markdownUndoTick + 1 }));
+  },
+
+  requestMarkdownRedo: () => {
+    set((state) => ({ markdownRedoTick: state.markdownRedoTick + 1 }));
+  },
+
+  setMarkdownHistoryFlags: (canUndo, canRedo) => {
+    set((state) =>
+      state.markdownCanUndo === canUndo && state.markdownCanRedo === canRedo
+        ? {}
+        : { markdownCanUndo: canUndo, markdownCanRedo: canRedo },
+    );
+  },
+
+  flushMarkdownSession: () => {
+    flushMarkdownSessionSave();
   },
 
   openVaultNote: (id) => {

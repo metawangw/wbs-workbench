@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { App as AntApp, Button, Dropdown, Input, Modal, type MenuProps } from 'antd';
 import {
   AppstoreOutlined,
@@ -7,6 +7,7 @@ import {
   DashboardOutlined,
   EditOutlined,
   FilePdfOutlined,
+  FileAddOutlined,
   FileExcelOutlined,
   FileMarkdownOutlined,
   FileTextOutlined,
@@ -19,7 +20,9 @@ import {
   MenuUnfoldOutlined,
   MoreOutlined,
   PlusOutlined,
+  PrinterOutlined,
   PushpinOutlined,
+  SaveOutlined,
   SwapOutlined,
   WarningOutlined,
 } from '@ant-design/icons';
@@ -34,6 +37,7 @@ import {
   vaultExportFilename,
 } from '../lib/vaultExport';
 import { buildVaultNoteDocx } from '../lib/vaultDocx';
+import { buildExternalMarkdownHtml, printHtmlDocument } from '../lib/markdownExport';
 import { ProjectStatusChip } from './atoms';
 
 /** Hand a generated blob to the browser as a file download. */
@@ -142,6 +146,256 @@ export default function Topbar({
     vaultNoteId === activeVaultNote.id &&
     !vaultNoteLoading;
   const vaultDirty = vaultNoteContent !== vaultNoteSaved;
+
+  const isMarkdown = page === 'markdown';
+  const markdownTabs = useStore((state) => state.markdownTabs);
+  const markdownActiveId = useStore((state) => state.markdownActiveId);
+  const markdownSaving = useStore((state) => state.markdownSaving);
+  const markdownCanUndo = useStore((state) => state.markdownCanUndo);
+  const markdownCanRedo = useStore((state) => state.markdownCanRedo);
+  const markdownLimitLineWidth = useStore((state) => state.markdownLimitLineWidth);
+  const setMarkdownLimitLineWidth = useStore((state) => state.setMarkdownLimitLineWidth);
+  const beginMarkdownEdit = useStore((state) => state.beginMarkdownEdit);
+  const cancelMarkdownEdit = useStore((state) => state.cancelMarkdownEdit);
+  const toggleMarkdownSource = useStore((state) => state.toggleMarkdownSource);
+  const requestMarkdownUndo = useStore((state) => state.requestMarkdownUndo);
+  const requestMarkdownRedo = useStore((state) => state.requestMarkdownRedo);
+  const activeMarkdownTab =
+    markdownTabs.find((tab) => tab.id === markdownActiveId) ?? null;
+  const markdownDirty = activeMarkdownTab
+    ? activeMarkdownTab.content !== activeMarkdownTab.savedContent
+    : false;
+  const [markdownExporting, setMarkdownExporting] = useState(false);
+
+  const requestCancelMarkdownEdit = () => {
+    if (!activeMarkdownTab) return;
+    const tabId = activeMarkdownTab.id;
+    if (!markdownDirty) {
+      cancelMarkdownEdit(tabId);
+      return;
+    }
+    modal.confirm({
+      title: '放弃未保存的修改？',
+      content: '取消后，本次编辑的内容不会保存。',
+      okText: '放弃修改',
+      cancelText: '继续编辑',
+      okButtonProps: { danger: true },
+      onOk: () => cancelMarkdownEdit(tabId),
+    });
+  };
+
+  const runMarkdownSave = async (tabId: string, asNew = false) => {
+    const state = useStore.getState();
+    if (state.markdownSaving) return;
+    try {
+      const saved = await state.saveMarkdownTab(
+        tabId,
+        asNew ? { asNew: true } : undefined,
+      );
+      if (saved) {
+        message.success(asNew ? '已另存为新的 Markdown 文件' : '已保存');
+      }
+    } catch (error) {
+      message.error(
+        error instanceof Error ? error.message : asNew ? '另存为失败' : '保存失败',
+      );
+    }
+  };
+
+  const runMarkdownOpen = async () => {
+    try {
+      const summary = await useStore.getState().openMarkdownPicker();
+      if (!summary) return;
+      const opened = summary.added + summary.activated;
+      if (summary.skipped.length) {
+        const detail = summary.skipped
+          .slice(0, 3)
+          .map((item) => (item.name ? `${item.name}（${item.reason}）` : item.reason))
+          .join('、');
+        const more = summary.skipped.length > 3 ? ` 等 ${summary.skipped.length} 个` : '';
+        if (opened > 0) message.warning(`已打开 ${opened} 份文档，跳过：${detail}${more}`);
+        else message.error(`无法打开：${detail}${more}`);
+      }
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : '打开文件失败');
+    }
+  };
+
+  const runMarkdownExport = (kind: 'html' | 'pdf' | 'print') => {
+    const state = useStore.getState();
+    const tab = state.markdownTabs.find((item) => item.id === state.markdownActiveId);
+    if (!tab || markdownExporting) return;
+    setMarkdownExporting(true);
+    void (async () => {
+      const label =
+        kind === 'html'
+          ? '正在生成 HTML…'
+          : kind === 'pdf'
+            ? '正在生成 PDF…'
+            : '正在准备打印…';
+      const hide = message.loading(label, 0);
+      let hidden = false;
+      const closeLoading = () => {
+        if (hidden) return;
+        hidden = true;
+        hide();
+      };
+      try {
+        const doc = await buildExternalMarkdownHtml(
+          tab.fileName,
+          tab.content,
+          state.brand.title,
+        );
+        if (kind === 'html') {
+          downloadBlob(
+            new Blob([doc.html], { type: 'text/html;charset=utf-8' }),
+            `${doc.name}.html`,
+          );
+          closeLoading();
+          message.success('已导出为 HTML');
+        } else if (kind === 'pdf') {
+          const pdf = await api.exportPdfFromHtml(doc.html, doc.name);
+          downloadBlob(pdf, `${doc.name}.pdf`);
+          closeLoading();
+          message.success('PDF 已导出');
+        } else {
+          closeLoading();
+          await printHtmlDocument(doc.html);
+        }
+      } catch (error) {
+        closeLoading();
+        message.error(
+          error instanceof Error
+            ? error.message
+            : kind === 'html'
+              ? 'HTML 导出失败'
+              : kind === 'pdf'
+                ? 'PDF 导出失败'
+                : '打印失败',
+        );
+      } finally {
+        setMarkdownExporting(false);
+      }
+    })();
+  };
+
+  const markdownMenuLabel = (label: string, shortcut?: string) => (
+    <span className="md-menu-label">
+      <span>{label}</span>
+      {shortcut ? <span className="md-menu-kbd">{shortcut}</span> : null}
+    </span>
+  );
+
+  const markdownMoreItems: MenuProps['items'] = [
+    {
+      key: 'md-open',
+      icon: <FolderOpenOutlined />,
+      label: markdownMenuLabel('打开文件', 'Ctrl O'),
+    },
+    {
+      key: 'md-save',
+      icon: <SaveOutlined />,
+      label: markdownMenuLabel('保存', 'Ctrl S'),
+      disabled: !activeMarkdownTab || !markdownDirty || markdownSaving,
+    },
+    {
+      key: 'md-save-as',
+      icon: <FileAddOutlined />,
+      label: markdownMenuLabel('另存为', 'Ctrl Shift S'),
+      disabled: !activeMarkdownTab || markdownSaving,
+    },
+    { type: 'divider' },
+    {
+      key: 'md-export-html',
+      icon: <CodeOutlined />,
+      label: markdownMenuLabel('另存为 HTML'),
+      disabled: !activeMarkdownTab || markdownExporting,
+    },
+    {
+      key: 'md-export-pdf',
+      icon: <FilePdfOutlined />,
+      label: markdownMenuLabel('另存为 PDF'),
+      disabled: !activeMarkdownTab || markdownExporting,
+    },
+    { type: 'divider' },
+    {
+      key: 'md-print',
+      icon: <PrinterOutlined />,
+      label: markdownMenuLabel('打印', 'Ctrl P'),
+      disabled: !activeMarkdownTab || markdownExporting,
+    },
+  ];
+
+  const handleMarkdownMoreClick: MenuProps['onClick'] = ({ key }) => {
+    const state = useStore.getState();
+    const tab = state.markdownTabs.find((item) => item.id === state.markdownActiveId);
+    if (key === 'md-open') {
+      void runMarkdownOpen();
+      return;
+    }
+    if (!tab) return;
+    if (key === 'md-save') {
+      void runMarkdownSave(tab.id);
+      return;
+    }
+    if (key === 'md-save-as') {
+      void runMarkdownSave(tab.id, true);
+      return;
+    }
+    if (key === 'md-export-html') {
+      runMarkdownExport('html');
+      return;
+    }
+    if (key === 'md-export-pdf') {
+      runMarkdownExport('pdf');
+      return;
+    }
+    if (key === 'md-print') runMarkdownExport('print');
+  };
+
+  // Markdown 页全局快捷键：Ctrl+O 打开、Ctrl+S 保存、Ctrl+Shift+S 另存为、Ctrl+P 打印。
+  // 编辑器内的 Ctrl+S / Ctrl+Shift+S 由 CodeMirror 最高优先级处理器先行接管（defaultPrevented）。
+  const markdownShortcutsRef = useRef({
+    open: () => {},
+    save: () => {},
+    saveAs: () => {},
+    print: () => {},
+  });
+  markdownShortcutsRef.current = {
+    open: () => void runMarkdownOpen(),
+    save: () => {
+      const state = useStore.getState();
+      const tab = state.markdownTabs.find((item) => item.id === state.markdownActiveId);
+      if (tab) void runMarkdownSave(tab.id);
+    },
+    saveAs: () => {
+      const state = useStore.getState();
+      const tab = state.markdownTabs.find((item) => item.id === state.markdownActiveId);
+      if (tab) void runMarkdownSave(tab.id, true);
+    },
+    print: () => runMarkdownExport('print'),
+  };
+
+  useEffect(() => {
+    if (!isMarkdown) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.altKey) return;
+      if (!(event.ctrlKey || event.metaKey)) return;
+      const key = event.key.toLowerCase();
+      if (key !== 'o' && key !== 's' && key !== 'p') return;
+      event.preventDefault();
+      if (key === 'o') {
+        markdownShortcutsRef.current.open();
+      } else if (key === 's') {
+        if (event.shiftKey) markdownShortcutsRef.current.saveAs();
+        else markdownShortcutsRef.current.save();
+      } else {
+        markdownShortcutsRef.current.print();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isMarkdown]);
 
   const requestCancelVaultEdit = () => {
     if (!vaultDirty) {
@@ -656,6 +910,10 @@ export default function Topbar({
                   : `${projects.length} 个项目`}
               </span>
             </div>
+          ) : isMarkdown ? (
+            <div className="topbar-title-row">
+              <h1>Markdown</h1>
+            </div>
           ) : isVault ? (
             <div className="topbar-title-row">
               <h1
@@ -754,7 +1012,92 @@ export default function Topbar({
       </div>
 
       <div className="topbar-actions">
-        {isVault ? (
+        {isMarkdown ? (
+          <>
+            {activeMarkdownTab ? (
+              <Button
+                className={`vault-top-action${
+                  activeMarkdownTab.editing ? '' : ' vault-edit-hover'
+                }${markdownLimitLineWidth ? ' is-active' : ''}`}
+                size="small"
+                aria-pressed={markdownLimitLineWidth}
+                aria-label={markdownLimitLineWidth ? '取消限制行宽' : '限制行宽'}
+                onClick={() => setMarkdownLimitLineWidth(!markdownLimitLineWidth)}
+              >
+                限制行宽
+              </Button>
+            ) : null}
+            {activeMarkdownTab ? (
+              activeMarkdownTab.editing ? (
+                <>
+                  <Button
+                    className="vault-top-action"
+                    size="small"
+                    disabled={!markdownCanUndo}
+                    onClick={requestMarkdownUndo}
+                    aria-label="撤销"
+                  >
+                    撤销
+                  </Button>
+                  <Button
+                    className="vault-top-action"
+                    size="small"
+                    disabled={!markdownCanRedo}
+                    onClick={requestMarkdownRedo}
+                    aria-label="恢复"
+                  >
+                    恢复
+                  </Button>
+                  <Button
+                    className="vault-top-action"
+                    size="small"
+                    onClick={() => toggleMarkdownSource(activeMarkdownTab.id)}
+                  >
+                    {activeMarkdownTab.source ? '编辑视图' : '源码视图'}
+                  </Button>
+                  <Button
+                    className="vault-top-action"
+                    size="small"
+                    onClick={requestCancelMarkdownEdit}
+                  >
+                    取消
+                  </Button>
+                  <Button
+                    className="vault-top-action"
+                    type="primary"
+                    size="small"
+                    loading={markdownSaving}
+                    disabled={!markdownDirty}
+                    onClick={() => void runMarkdownSave(activeMarkdownTab.id)}
+                  >
+                    保存
+                  </Button>
+                </>
+              ) : (
+                <Button
+                  className="vault-top-action vault-edit-hover"
+                  size="small"
+                  onClick={() => beginMarkdownEdit(activeMarkdownTab.id)}
+                >
+                  编辑
+                </Button>
+              )
+            ) : null}
+            <Dropdown
+              menu={{ items: markdownMoreItems, onClick: handleMarkdownMoreClick }}
+              trigger={['click']}
+              placement="bottomRight"
+            >
+              <Button
+                className="topbar-icon-btn"
+                type="text"
+                size="small"
+                icon={<MoreOutlined />}
+                aria-label="更多操作"
+              />
+            </Dropdown>
+          </>
+        ) : isVault ? (
           <>
             {canEditVaultNote ? (
               <Button

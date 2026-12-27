@@ -24,6 +24,7 @@ import ProjectDetailModal from './components/ProjectDetailModal';
 import SettingsModal from './components/SettingsModal';
 import PrivacyVeil from './components/PrivacyVeil';
 import VaultPage from './components/VaultPage';
+import MarkdownPage from './components/MarkdownPage';
 import { Onboarding } from './components/EmptyStates';
 
 function LoadingState() {
@@ -166,6 +167,29 @@ export default function App() {
     void init();
   }, [init]);
 
+  // 外部 Markdown 会话：离开/隐藏页面时立即落盘；仍有未保存修改时离开前提示。
+  useEffect(() => {
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      const tabs = useStore.getState().markdownTabs;
+      if (tabs.some((tab) => tab.content !== tab.savedContent)) {
+        event.preventDefault();
+        event.returnValue = '';
+      }
+    };
+    const flush = () => useStore.getState().flushMarkdownSession();
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') flush();
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    window.addEventListener('pagehide', flush);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      window.removeEventListener('pagehide', flush);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, []);
+
   useEffect(() => {
     // `?nostream=1` is an escape hatch for headless screenshots or browsers
     // where an idle SSE connection is undesirable. Normal usage always streams.
@@ -205,9 +229,11 @@ export default function App() {
         ? `项目总览 · ${brandTitle}`
         : page === 'vault'
           ? `安全堡垒 · ${brandTitle}`
-          : project
-            ? `${project.name} · ${brandTitle}`
-            : brandTitle;
+          : page === 'markdown'
+            ? `Markdown · ${brandTitle}`
+            : project
+              ? `${project.name} · ${brandTitle}`
+              : brandTitle;
   }, [page, project?.name, brand.title]);
 
   // One-shot deep link: /?project=…&task=… opens the task drawer.
@@ -441,7 +467,9 @@ export default function App() {
 
         <div className="content">
           <div className="content-inner">
-            {page === 'vault' ? (
+            {page === 'markdown' ? (
+              <MarkdownPage />
+            ) : page === 'vault' ? (
               <VaultPage />
             ) : page === 'overview' ? (
               loadingProjects && !projects.length ? (
