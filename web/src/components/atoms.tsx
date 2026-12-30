@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import DOMPurify from 'dompurify';
@@ -139,18 +139,28 @@ interface FloatPosition {
   y: number;
 }
 
-function clampFloatPosition(x: number, y: number): FloatPosition {
+/** 按浮窗真实尺寸就近放置：优先右下，空间不足再翻到左上，始终留在视口内。 */
+function clampFloatPosition(
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+): FloatPosition {
   const margin = 12;
-  const width = Math.min(340, window.innerWidth - margin * 2);
-  const estimatedHeight = 300;
-  const left = Math.min(
-    Math.max(margin, x + 16),
-    window.innerWidth - width - margin,
-  );
-  const top =
-    y + estimatedHeight + 18 > window.innerHeight - margin
-      ? Math.max(margin, y - estimatedHeight - 12)
-      : y + 18;
+  const gap = 16;
+  const maxLeft = Math.max(margin, window.innerWidth - width - margin);
+  const maxTop = Math.max(margin, window.innerHeight - height - margin);
+
+  let left = x + gap;
+  if (left > maxLeft) left = x - width - gap;
+  left = Math.min(Math.max(margin, left), maxLeft);
+
+  const below = y + gap;
+  const above = y - height - gap;
+  let top: number;
+  if (below <= maxTop) top = below;
+  else if (above >= margin) top = above;
+  else top = Math.abs(maxTop - y) < Math.abs(margin - y) ? maxTop : margin;
 
   return { x: left, y: top };
 }
@@ -164,13 +174,24 @@ export function LatestProgress({
   compact?: boolean;
   inline?: boolean;
 }) {
+  const latest = progress.length
+    ? [...progress].sort((a, b) =>
+        progressTime(b).localeCompare(progressTime(a)),
+      )[0]
+    : null;
+  const date = latest?.date.slice(5) ?? '';
+  const [anchor, setAnchor] = useState<{ x: number; y: number } | null>(null);
   const [position, setPosition] = useState<FloatPosition | null>(null);
+  const floatRef = useRef<HTMLDivElement | null>(null);
   const frame = useRef<number | null>(null);
-  const visible = position !== null;
+  const visible = anchor !== null;
 
   useEffect(() => {
     if (!visible) return;
-    const hide = () => setPosition(null);
+    const hide = () => {
+      setAnchor(null);
+      setPosition(null);
+    };
     window.addEventListener('scroll', hide, true);
     window.addEventListener('resize', hide);
     return () => {
@@ -179,6 +200,23 @@ export function LatestProgress({
     };
   }, [visible]);
 
+  // 浮窗渲染后按真实宽高定位，避免用固定高度估算导致弹到远处或贴顶。
+  useLayoutEffect(() => {
+    const el = floatRef.current;
+    if (!anchor || !el) return;
+    const next = clampFloatPosition(
+      anchor.x,
+      anchor.y,
+      el.offsetWidth,
+      el.offsetHeight,
+    );
+    setPosition((prev) =>
+      prev && Math.abs(prev.x - next.x) < 0.5 && Math.abs(prev.y - next.y) < 0.5
+        ? prev
+        : next,
+    );
+  }, [anchor, latest]);
+
   useEffect(
     () => () => {
       if (frame.current !== null) cancelAnimationFrame(frame.current);
@@ -186,18 +224,13 @@ export function LatestProgress({
     [],
   );
 
-  if (!progress.length) return null;
-
-  const latest = [...progress].sort((a, b) =>
-    progressTime(b).localeCompare(progressTime(a)),
-  )[0];
-  const date = latest.date.slice(5);
+  if (!latest) return null;
 
   const move = (x: number, y: number) => {
     if (frame.current !== null) cancelAnimationFrame(frame.current);
     frame.current = requestAnimationFrame(() => {
       frame.current = null;
-      setPosition(clampFloatPosition(x, y));
+      setAnchor({ x, y });
     });
   };
 
@@ -220,6 +253,7 @@ export function LatestProgress({
             cancelAnimationFrame(frame.current);
             frame.current = null;
           }
+          setAnchor(null);
           setPosition(null);
         }}
       >
@@ -233,11 +267,16 @@ export function LatestProgress({
         ) : null}
       </div>
 
-      {position && typeof document !== 'undefined'
+      {anchor && typeof document !== 'undefined'
         ? createPortal(
             <div
+              ref={floatRef}
               className="progress-float"
-              style={{ left: position.x, top: position.y }}
+              style={
+                position
+                  ? { left: position.x, top: position.y }
+                  : { left: anchor.x, top: anchor.y, visibility: 'hidden' }
+              }
               role="tooltip"
             >
               <div className="progress-float-head">
