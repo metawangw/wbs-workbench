@@ -27,9 +27,9 @@ export type HighlightShape =
   | 'ruyi-a'
   | 'ruyi-b'
   | 'ruyi-d';
-/** 页面脱敏方式：雾幕（强模糊）/ 暗化（压暗去饱和）。 */
-export type PrivacyMode = 'frost' | 'dim';
-export const PRIVACY_MODE_KEYS: PrivacyMode[] = ['frost', 'dim'];
+/** 页面脱敏方式：雾幕（强模糊）/ 暗化（压暗去饱和）/ 水幕（实时浅水水面）。 */
+export type PrivacyMode = 'frost' | 'dim' | 'water';
+export const PRIVACY_MODE_KEYS: PrivacyMode[] = ['frost', 'dim', 'water'];
 /** 无操作自动脱敏的可选时长（分钟）。 */
 export const PRIVACY_IDLE_MINUTES = [1, 3, 5, 10, 15, 30] as const;
 

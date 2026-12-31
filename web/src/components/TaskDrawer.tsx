@@ -801,6 +801,13 @@ export default function TaskDrawer() {
                           autoSize={{ minRows: 3, maxRows: 6 }}
                           maxLength={2000}
                           aria-label="修改进展内容"
+                          onKeyDown={(event) => {
+                            if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+                              event.preventDefault();
+                              if (savingEntry) return;
+                              void handleUpdateEntry(entry);
+                            }
+                          }}
                         />
                         <div className="timeline-editor-actions">
                           <Button

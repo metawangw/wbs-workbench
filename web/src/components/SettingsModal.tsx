@@ -884,7 +884,7 @@ export default function SettingsModal() {
                 </SettingRow>
                 <SettingRow
                   title="脱敏方式"
-                  desc="雾幕强模糊；暗化压暗并去饱和"
+                  desc="雾幕强模糊；暗化压暗并去饱和；水幕为实时浅水水面"
                 >
                   <Select<PrivacyMode>
                     disabled={!appearance.privacyEnabled}
@@ -893,6 +893,7 @@ export default function SettingsModal() {
                     options={[
                       { value: 'frost', label: '雾幕' },
                       { value: 'dim', label: '暗化' },
+                      { value: 'water', label: '水幕' },
                     ]}
                     style={{ width: 148 }}
                   />
