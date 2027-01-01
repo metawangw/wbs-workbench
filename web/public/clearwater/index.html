@@ -5,8 +5,10 @@
   lens-diffraction glare by FFT convolution, interactive ripples.  MIT licensed — see LICENSE.
   © Aurélien (https://x.com/Aurelien_Gz) / Lumaris (https://lumaris.works).
 
-  WBS 工作台合入（页面脱敏「水幕」）：仅隐藏提示/署名/错误文字层，渲染逻辑未改动；
-  失败时向父页面发送 { type: 'wbs-privacy-water-fail' }，由父页面回落到雾幕遮罩。
+  WBS 工作台合入（页面脱敏「水幕」）：仅隐藏提示/署名/错误文字层，并控制资源占用——
+  渲染分辨率按约 90 万像素预算固定、帧率封顶 30fps、WebGL 上下文丢失时上报失败；
+  首帧完成后向父页面发送 { type: 'wbs-privacy-water-ready' }，失败时发送
+  { type: 'wbs-privacy-water-fail' }，由父页面决定展示水幕或回落到雾幕遮罩。
 -->
 <html lang="en">
 <head>
@@ -74,6 +76,11 @@ const DEBUG = Q.has('debug');
 const canvas = document.getElementById('c');
 const gl = canvas.getContext('webgl2', { antialias:false, alpha:false, depth:false, stencil:false, powerPreference:'high-performance', preserveDrawingBuffer: FIXED_T!==null });
 if (!gl) { fail("WebGL2 is not available in this browser."); throw 0; }
+// WBS 合入：GPU 驱动重置 / 显存回收导致上下文丢失时无法继续绘制，通知父页面回落雾幕。
+canvas.addEventListener('webglcontextlost', (event) => {
+  event.preventDefault();
+  fail('WebGL context lost');
+});
 const extF32 = gl.getExtension('EXT_color_buffer_float');
 const extF16 = gl.getExtension('EXT_color_buffer_half_float');
 const extAniso = gl.getExtension('EXT_texture_filter_anisotropic');
@@ -787,9 +794,10 @@ function renderGlare(){
 }
 let W=0, H=0, scale = 1.0, hdrRT, qA, qS, qB, qC, streakRT, b1, b2, b2t;
 const DPR = Math.min(window.devicePixelRatio||1, 2);
-// WBS 合入：启动时按像素预算一次性确定渲染分辨率（约 210 万像素上限、最低 0.42 倍），
+// WBS 合入：启动时按像素预算一次性确定渲染分辨率（约 90 万像素上限、最低 0.42 倍），
 // 运行期不再自适应调整——原逻辑在帧率波动时会反复重建画布与渲染目标，表现为整屏闪烁。
-const quality = FIXED_T!==null ? 1.0 : Math.max(0.42, Math.min(0.95, Math.sqrt(2_100_000 / (Math.max(1, innerWidth*DPR) * Math.max(1, innerHeight*DPR)))));
+// 预算从 210 万降到 90 万：脱敏水幕是整屏遮挡层，大幅降低 GPU 填充率，避免长时间占用拖累系统。
+const quality = FIXED_T!==null ? 1.0 : Math.max(0.42, Math.min(0.95, Math.sqrt(900_000 / (Math.max(1, innerWidth*DPR) * Math.max(1, innerHeight*DPR)))));
 function alloc(){
   const cw = Math.max(1, Math.round(innerWidth*DPR*quality)), ch = Math.max(1, Math.round(innerHeight*DPR*quality));
   if (cw===W && ch===H) return;
@@ -884,7 +892,12 @@ alloc();
 const $dbg = document.getElementById('dbg'); if (DEBUG) $dbg.hidden = false;
 let t0 = performance.now(), last = t0, acc = 0, frames = 0, ftAvg = 16, tSim = 0;
 let revealed = false;
+// WBS 合入：脱敏水幕限帧 30fps（水流观感足够），显著降低 GPU/CPU 持续占用；
+// 页面切到后台再回来时重置计时，避免恢复瞬间时间步跳变。
+const MAX_FPS = 30;
+document.addEventListener('visibilitychange', () => { if (!document.hidden) last = performance.now(); });
 function frame(now){
+  if (FIXED_T===null && revealed && now - last < 1000/MAX_FPS - 1.5){ requestAnimationFrame(frame); return; }
   const dt = Math.min(0.05, (now-last)/1000); last = now;
   tSim += dt;
   const t = FIXED_T!==null ? FIXED_T : tSim;
@@ -916,7 +929,12 @@ function frame(now){
   gl.uniform1f(u.uRipSize, RSIZE); gl.uniform2fv(u.uRipCenter, ripCenter); gl.uniform2fv(u.uCausShift, causShift);
   fullscreen();
   post(t);
-  if (!revealed){ revealed = true; document.documentElement.classList.add('ready'); }
+  if (!revealed){
+    revealed = true;
+    document.documentElement.classList.add('ready');
+    // WBS 合入：首帧就绪握手，父页面超时未收到即回落雾幕（防止 GPU 挂死时只剩深水底）。
+    try { if (window.parent && window.parent !== window) window.parent.postMessage({ type: 'wbs-privacy-water-ready' }, '*'); } catch (_) {}
+  }
 
   // WBS 合入：禁用运行期自适应画质重建（分辨率已按像素预算固定），避免重建画布时闪屏。
   if (DEBUG && FIXED_T===null){

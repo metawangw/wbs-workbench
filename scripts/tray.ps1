@@ -219,12 +219,57 @@ function Get-ServiceState {
   }
 }
 
+# 运行时记录是否仍在：正常停止（background_stop / 托盘「退出服务」）会清空该文件；
+# 进程被系统或外部结束时记录会残留，用它与「正常停止」区分。
+function Test-RuntimeRecorded {
+  if (-not (Test-Path -LiteralPath $runtimeFile)) { return $false }
+  try {
+    $raw = Get-Content -LiteralPath $runtimeFile -Raw -Encoding UTF8
+    if (-not $raw -or $raw.Trim() -eq '') { return $false }
+    $obj = $raw | ConvertFrom-Json
+    if (-not $obj) { return $false }
+    return (@($obj.PSObject.Properties).Count -gt 0)
+  } catch {
+    return $false
+  }
+}
+
+# 服务异常失联（典型场景：笔记本合盖睡眠/现代待机后后台进程被系统结束）时，
+# 由托盘自动重新拉起后台服务，避免开盖后「程序消失」只能手动重新启动。
+function Start-ServiceRestart {
+  $script:restartTries++
+  $script:restartDeadline = (Get-Date).AddSeconds(45)
+  Write-TrayLog ("检测到服务异常失联，尝试自动恢复（第 {0} 次）。" -f $script:restartTries)
+  try {
+    $script:notify.ShowBalloonTip(2500, $title, '检测到服务意外退出，正在自动恢复…', 'Info')
+  } catch { }
+  if (-not $script:nodeExe) {
+    Write-TrayLog '未找到可用的 Node 运行时，无法自动恢复服务。'
+    return
+  }
+  try {
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $script:nodeExe
+    $psi.Arguments = '"{0}" --background --no-open' -f $launcher
+    $psi.WorkingDirectory = $root
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    [System.Diagnostics.Process]::Start($psi) | Out-Null
+  } catch {
+    Write-TrayLog ("自动恢复服务失败：" + $_.Exception.Message)
+  }
+}
+
 $script:closing = $false
 $script:url = $null
 $script:observed = $false
 $script:pendingOpen = $false
 $script:pendingSince = $null
 $script:startedAt = Get-Date
+# 自动恢复状态：lostCount 记录连续探测失败次数，restartDeadline 为等待重启结果的截止时间。
+$script:lostCount = 0
+$script:restartTries = 0
+$script:restartDeadline = $null
 
 function Close-Tray {
   param([string]$Reason)
@@ -366,6 +411,9 @@ $script:timer.add_Tick({
   if ($state) {
     $script:url = $state.Url
     $script:observed = $true
+    $script:lostCount = 0
+    $script:restartTries = 0
+    $script:restartDeadline = $null
     try { $script:notify.Text = "$title · 运行中 ($($state.Port))" } catch { }
     try { $script:timer.Interval = 4000 } catch { }
     return
@@ -376,7 +424,25 @@ $script:timer.add_Tick({
     Close-Tray '等待服务启动超时'
     return
   }
-  Close-Tray '服务已停止'
+  # 已发出自动恢复请求：等待服务重新就绪，45 秒仍未恢复则重试一次，再失败则提示并退出。
+  if ($null -ne $script:restartDeadline) {
+    if ((Get-Date) -lt $script:restartDeadline) { return }
+    $script:restartDeadline = $null
+    if ($script:restartTries -lt 2) { Start-ServiceRestart; return }
+    try {
+      $script:notify.ShowBalloonTip(4000, $title, '服务意外退出，自动恢复失败，请重新运行 background_start.bat。', 'Warning')
+    } catch { }
+    Close-Tray '服务异常退出且自动恢复失败'
+    return
+  }
+  # 正常停止会清空运行时记录：保持原行为，立即收起图标。
+  if (-not (Test-RuntimeRecorded)) { Close-Tray '服务已停止'; return }
+  # 记录仍在但端口探不通：先连续确认 3 次（约 12 秒，避开唤醒瞬间的短暂抖动），再自动恢复。
+  $script:lostCount++
+  try { $script:notify.Text = "$title · 正在确认服务状态…" } catch { }
+  if ($script:lostCount -lt 3) { return }
+  $script:lostCount = 0
+  Start-ServiceRestart
 })
 $script:timer.Start()
 

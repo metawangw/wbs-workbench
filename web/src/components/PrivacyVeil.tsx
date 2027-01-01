@@ -8,6 +8,9 @@ import { type PrivacyMode } from '@wbs/shared';
 /** 水幕实现：web/public/clearwater/index.html（独立 iframe 隔离，WebGL 失败不影响主应用）。 */
 const WATER_VEIL_SRC = '/clearwater/index.html';
 const WATER_FAIL_MESSAGE = 'wbs-privacy-water-fail';
+const WATER_READY_MESSAGE = 'wbs-privacy-water-ready';
+/** 首帧就绪等待上限：超时视为渲染异常（GPU 挂死或资源不足），回落雾幕，避免长时间只剩深水底色。 */
+const WATER_READY_TIMEOUT_MS = 6000;
 
 /**
  * 探测浏览器是否支持水幕所需的 WebGL2 与浮点渲染目标。
@@ -34,12 +37,22 @@ function WaterVeil() {
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
+    let ready = false;
     const onMessage = (event: MessageEvent) => {
       if (event.origin !== window.location.origin) return;
-      if ((event.data as { type?: string } | null)?.type === WATER_FAIL_MESSAGE) setFailed(true);
+      const type = (event.data as { type?: string } | null)?.type;
+      if (type === WATER_FAIL_MESSAGE) setFailed(true);
+      else if (type === WATER_READY_MESSAGE) ready = true;
     };
     window.addEventListener('message', onMessage);
-    return () => window.removeEventListener('message', onMessage);
+    // 超时兜底：iframe 加载失败、脚本报错前挂死等情况不会发 fail，超时后同样回落雾幕。
+    const timer = window.setTimeout(() => {
+      if (!ready) setFailed(true);
+    }, WATER_READY_TIMEOUT_MS);
+    return () => {
+      window.removeEventListener('message', onMessage);
+      window.clearTimeout(timer);
+    };
   }, []);
 
   // 浏览器不支持 WebGL2 或水面渲染失败：回落雾幕，确保脱敏时页面始终被完全遮挡。

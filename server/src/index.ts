@@ -1455,6 +1455,15 @@ function setupFileLogging(): void {
 
 async function main(): Promise<void> {
   setupFileLogging();
+  // 未捕获异常 / 未处理拒绝：写入日志后再退出，避免进程静默消失、事后无从排查。
+  process.on('uncaughtException', (error) => {
+    console.error('[wbs] 未捕获异常:', error);
+    setTimeout(() => process.exit(1), 50);
+  });
+  process.on('unhandledRejection', (reason) => {
+    console.error('[wbs] 未处理拒绝:', reason);
+    setTimeout(() => process.exit(1), 50);
+  });
   await loadConfig();
   await fs.mkdir(getDataRoot(), { recursive: true });
 
